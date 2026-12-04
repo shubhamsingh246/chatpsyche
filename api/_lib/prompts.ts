@@ -1,4 +1,4 @@
-import type { AnalysisTone, ChatMode, RelationshipContext } from '../../src/types/chat';
+import type { AnalysisTone, ChatMode, RelationshipContext } from '../../src/types/chat.js';
 
 const CULTURAL_NUANCE_BLOCK = `
 CULTURAL & LINGUISTIC FLUENCY:

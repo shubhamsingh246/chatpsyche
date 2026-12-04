@@ -1,11 +1,11 @@
-import type { ChatQARequestPayload } from '../src/types/chat';
-import { createOpenRouterTextStream, OpenRouterError } from './_lib/gemini';
+import type { ChatQARequestPayload } from '../src/types/chat.js';
+import { createOpenRouterTextStream, OpenRouterError } from './_lib/gemini.js';
 import {
   enforcePasscodeGate,
   jsonError,
   readValidatedJsonBody,
-} from './_lib/guardrails';
-import { buildChatQASystemPrompt } from './_lib/prompts';
+} from './_lib/guardrails.js';
+import { buildChatQASystemPrompt } from './_lib/prompts.js';
 
 function formatChatQAPrompt(payload: ChatQARequestPayload): string {
   const telemetry = payload.telemetrySummary;

@@ -1,17 +1,17 @@
-import type { AnalyzeRequestPayload } from '../src/types/chat';
+import type { AnalyzeRequestPayload } from '../src/types/chat.js';
 import {
   createOpenRouterTextStream,
   getConfiguredModel,
   OpenRouterError,
-} from './_lib/gemini';
+} from './_lib/gemini.js';
 import {
   enforcePasscodeGate,
   isAccessCodeValid,
   isPasscodeConfigured,
   jsonError,
   readValidatedJsonBody,
-} from './_lib/guardrails';
-import { buildAnalyzeSystemPrompt } from './_lib/prompts';
+} from './_lib/guardrails.js';
+import { buildAnalyzeSystemPrompt } from './_lib/prompts.js';
 
 function formatAnalyzeUserPrompt(payload: AnalyzeRequestPayload): string {
   const compactTelemetry = {
