@@ -1,19 +1,17 @@
-const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
-export const DEFAULT_OPENROUTER_MODEL = 'openrouter/free';
-const HTTP_REFERER = 'https://chatpsyche.vercel.app';
-const X_TITLE = 'ChatPsyche';
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
 
 export function getConfiguredModel(): string {
-  const configured = process.env.OPENROUTER_MODEL?.trim();
-  return configured && configured.length > 0 ? configured : DEFAULT_OPENROUTER_MODEL;
+  const configured = process.env.GROQ_MODEL?.trim();
+  return configured && configured.length > 0 ? configured : DEFAULT_GROQ_MODEL;
 }
 
-export class OpenRouterError extends Error {
+export class GroqApiError extends Error {
   status: number;
 
   constructor(message: string, status: number) {
     super(message);
-    this.name = 'OpenRouterError';
+    this.name = 'GroqApiError';
     this.status = status;
   }
 }
@@ -36,21 +34,12 @@ function tryExtractNestedMessage(raw: unknown, depth = 0): string | null {
 
   if (typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
-    if (obj.metadata && typeof obj.metadata === 'object') {
-      const meta = obj.metadata as Record<string, unknown>;
-      const fromRaw = tryExtractNestedMessage(meta.raw, depth + 1);
-      if (fromRaw) return fromRaw;
-    }
     if (obj.error) {
       const fromErr = tryExtractNestedMessage(obj.error, depth + 1);
       if (fromErr) return fromErr;
     }
     if (typeof obj.message === 'string' && obj.message.trim()) {
-      const msg = obj.message.trim();
-      if (msg.toLowerCase() === 'provider returned error') {
-        return null;
-      }
-      return msg;
+      return obj.message.trim();
     }
     if (typeof obj.detail === 'string' && obj.detail.trim()) {
       return obj.detail.trim();
@@ -61,22 +50,16 @@ function tryExtractNestedMessage(raw: unknown, depth = 0): string | null {
 }
 
 /**
- * Extracts a clean, human-readable error message from OpenRouter error payloads
- * without exposing raw nested JSON blobs.
+ * Extracts a clean, human-readable error message from Groq error payloads
+ * without leaking raw nested JSON blobs.
  */
-export function formatOpenRouterErrorMessage(status: number, rawBody: string): string {
+export function formatGroqErrorMessage(status: number, rawBody: string): string {
   let extracted: string | null = null;
 
   if (rawBody && rawBody.trim()) {
     try {
       const parsed = JSON.parse(rawBody) as unknown;
       extracted = tryExtractNestedMessage(parsed);
-      if (!extracted && typeof parsed === 'object' && parsed !== null) {
-        const fallbackMsg = (parsed as { error?: { message?: unknown } }).error?.message;
-        if (typeof fallbackMsg === 'string' && fallbackMsg.trim()) {
-          extracted = fallbackMsg.trim();
-        }
-      }
     } catch {
       const plain = rawBody.trim();
       if (!plain.startsWith('{') && !plain.startsWith('<')) {
@@ -86,66 +69,65 @@ export function formatOpenRouterErrorMessage(status: number, rawBody: string): s
   }
 
   if (status === 401) {
-    return 'Invalid OpenRouter API key. Please check OPENROUTER_API_KEY on the server.';
+    return 'Invalid Groq API key. Please check GROQ_API_KEY on the server.';
   }
-  if (status === 402) {
-    return 'OpenRouter account credits are insufficient for the selected model.';
+  if (status === 413) {
+    return extracted
+      ? `Prompt exceeded Groq model limits: ${extracted}`
+      : 'Prompt exceeded Groq token limits for this request.';
   }
   if (status === 429) {
     return extracted
-      ? `AI provider rate limit reached: ${extracted}`
-      : 'AI provider is currently rate-limited. Please wait a moment and try again.';
+      ? `Groq rate limit reached: ${extracted}`
+      : 'Groq API is currently rate-limited. Please wait a moment and try again.';
   }
   if (status === 502 || status === 503 || status === 504) {
     return extracted
-      ? `AI provider temporarily unavailable: ${extracted}`
-      : 'AI provider is temporarily unavailable. Please try again in a moment.';
+      ? `Groq service temporarily unavailable: ${extracted}`
+      : 'Groq API is temporarily unavailable. Please try again in a moment.';
   }
 
   if (extracted) {
     return extracted;
   }
 
-  return `AI service returned an unexpected error (HTTP ${status}). Please try again.`;
+  return `Groq API returned an unexpected error (HTTP ${status}). Please try again.`;
 }
 
-function isProviderUnavailableFailure(status: number, rawBody: string): boolean {
+function isTransientOrUnavailableFailure(status: number, rawBody: string): boolean {
   if (status === 429 || status === 502 || status === 503) {
     return true;
   }
   const lower = rawBody.toLowerCase();
   return (
-    lower.includes('provider unavailable') ||
-    lower.includes('no endpoints found') ||
-    lower.includes('no allowed providers') ||
-    lower.includes('temporarily unavailable') ||
+    lower.includes('model_not_found') ||
+    lower.includes('service unavailable') ||
     lower.includes('overloaded') ||
-    lower.includes('provider returned error')
+    lower.includes('temporarily unavailable') ||
+    lower.includes('decommissioned')
   );
 }
 
-async function requestOpenRouterCompletion(options: {
+async function requestGroqCompletion(options: {
   apiKey: string;
   model: string;
   systemInstruction: string;
   userPrompt: string;
   temperature: number;
-  maxOutputTokens: number;
+  maxCompletionTokens: number;
   abortSignal?: AbortSignal;
 }): Promise<Response> {
-  return fetch(OPENROUTER_ENDPOINT, {
+  return fetch(GROQ_ENDPOINT, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${options.apiKey}`,
       'Content-Type': 'application/json',
-      'HTTP-Referer': HTTP_REFERER,
-      'X-Title': X_TITLE,
     },
     body: JSON.stringify({
       model: options.model,
       stream: true,
       temperature: options.temperature,
-      max_tokens: options.maxOutputTokens,
+      max_completion_tokens: options.maxCompletionTokens,
       messages: [
         { role: 'system', content: options.systemInstruction },
         { role: 'user', content: options.userPrompt },
@@ -155,7 +137,7 @@ async function requestOpenRouterCompletion(options: {
   });
 }
 
-function extractDeltaText(parsed: unknown): string {
+function extractDeltaContent(parsed: unknown): string {
   if (!parsed || typeof parsed !== 'object') return '';
   const choices = (parsed as { choices?: Array<{ delta?: { content?: unknown } }> }).choices;
   if (!Array.isArray(choices) || choices.length === 0) return '';
@@ -174,9 +156,10 @@ function extractDeltaText(parsed: unknown): string {
 }
 
 /**
- * Parses an OpenRouter SSE `ReadableStream<Uint8Array>` into plain UTF-8 text chunks.
+ * Parses a Groq SSE `ReadableStream<Uint8Array>` into plain UTF-8 text chunks.
+ * Only emits `choices[0].delta.content` (excluding reasoning-only delta fields).
  */
-export function transformOpenRouterSseToTextStream(
+export function transformGroqSseToTextStream(
   sseBody: ReadableStream<Uint8Array>,
   abortSignal?: AbortSignal
 ): ReadableStream<Uint8Array> {
@@ -192,7 +175,6 @@ export function transformOpenRouterSseToTextStream(
       const processLine = (rawLine: string) => {
         const line = rawLine.trim();
         if (!line) return;
-        // Ignore SSE comments such as ": OPENROUTER PROCESSING"
         if (line.startsWith(':')) return;
         if (!line.startsWith('data:')) return;
 
@@ -206,17 +188,17 @@ export function transformOpenRouterSseToTextStream(
         try {
           const parsed = JSON.parse(payload) as {
             error?: unknown;
-            choices?: Array<{ finish_reason?: string | null; delta?: { content?: unknown } }>;
+            choices?: Array<{ delta?: { content?: unknown } }>;
           };
 
           if (parsed.error) {
-            const msg = formatOpenRouterErrorMessage(502, JSON.stringify(parsed));
+            const msg = formatGroqErrorMessage(502, JSON.stringify(parsed));
             controller.enqueue(encoder.encode(`\n\n> **Error:** ${msg}\n`));
             finished = true;
             return;
           }
 
-          const delta = extractDeltaText(parsed);
+          const delta = extractDeltaContent(parsed);
           if (delta.length > 0) {
             controller.enqueue(encoder.encode(delta));
           }
@@ -268,42 +250,39 @@ export function transformOpenRouterSseToTextStream(
 }
 
 /**
- * Calls OpenRouter's streaming chat completions API with automatic fallback to
- * `openrouter/free` if a custom model fails with 429, 502, 503, or provider unavailable.
+ * Calls Groq's OpenAI-compatible streaming API (`openai/gpt-oss-120b` by default),
+ * retrying once with `openai/gpt-oss-120b` if a custom `GROQ_MODEL` fails transiently.
  */
-export async function createOpenRouterTextStream(options: {
+export async function createGroqTextStream(options: {
   systemInstruction: string;
   userPrompt: string;
   temperature?: number;
   maxOutputTokens?: number;
   abortSignal?: AbortSignal;
 }): Promise<ReadableStream<Uint8Array>> {
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
-    throw new OpenRouterError(
-      'OPENROUTER_API_KEY is not configured on the server.',
-      503
-    );
+    throw new GroqApiError('GROQ_API_KEY is not configured on the server.', 503);
   }
 
   const configuredModel = getConfiguredModel();
   const temperature = options.temperature ?? 0.55;
-  const maxOutputTokens = options.maxOutputTokens ?? 4096;
+  const maxCompletionTokens = options.maxOutputTokens ?? 8192;
 
   let response: Response;
   try {
-    response = await requestOpenRouterCompletion({
+    response = await requestGroqCompletion({
       apiKey,
       model: configuredModel,
       systemInstruction: options.systemInstruction,
       userPrompt: options.userPrompt,
       temperature,
-      maxOutputTokens,
+      maxCompletionTokens,
       abortSignal: options.abortSignal,
     });
   } catch {
-    throw new OpenRouterError(
-      'Unable to reach OpenRouter API. Please check network connectivity and try again.',
+    throw new GroqApiError(
+      'Unable to reach Groq API. Please check network connectivity and try again.',
       502
     );
   }
@@ -312,60 +291,50 @@ export async function createOpenRouterTextStream(options: {
     const errorBody = await response.text().catch(() => '');
 
     if (
-      configuredModel !== DEFAULT_OPENROUTER_MODEL &&
-      isProviderUnavailableFailure(response.status, errorBody)
+      configuredModel !== DEFAULT_GROQ_MODEL &&
+      isTransientOrUnavailableFailure(response.status, errorBody)
     ) {
       let fallbackResponse: Response;
       try {
-        fallbackResponse = await requestOpenRouterCompletion({
+        fallbackResponse = await requestGroqCompletion({
           apiKey,
-          model: DEFAULT_OPENROUTER_MODEL,
+          model: DEFAULT_GROQ_MODEL,
           systemInstruction: options.systemInstruction,
           userPrompt: options.userPrompt,
           temperature,
-          maxOutputTokens,
+          maxCompletionTokens,
           abortSignal: options.abortSignal,
         });
       } catch {
-        throw new OpenRouterError(
-          'Primary model was unavailable and fallback to openrouter/free failed due to a network error.',
+        throw new GroqApiError(
+          `Primary model was unavailable and fallback to ${DEFAULT_GROQ_MODEL} failed due to a network error.`,
           502
         );
       }
 
       if (!fallbackResponse.ok) {
         const fallbackBody = await fallbackResponse.text().catch(() => '');
-        const cleanMsg = formatOpenRouterErrorMessage(
-          fallbackResponse.status,
-          fallbackBody
-        );
-        const mappedStatus =
-          fallbackResponse.status === 401 ? 502 : fallbackResponse.status;
-        throw new OpenRouterError(cleanMsg, mappedStatus);
+        const cleanMsg = formatGroqErrorMessage(fallbackResponse.status, fallbackBody);
+        const mappedStatus = fallbackResponse.status === 401 ? 502 : fallbackResponse.status;
+        throw new GroqApiError(cleanMsg, mappedStatus);
       }
 
       if (!fallbackResponse.body) {
-        throw new OpenRouterError(
-          'OpenRouter returned an empty stream response.',
-          502
-        );
+        throw new GroqApiError('Groq returned an empty stream response.', 502);
       }
 
-      return transformOpenRouterSseToTextStream(
-        fallbackResponse.body,
-        options.abortSignal
-      );
+      return transformGroqSseToTextStream(fallbackResponse.body, options.abortSignal);
     }
 
-    const cleanMsg = formatOpenRouterErrorMessage(response.status, errorBody);
-    // Avoid returning HTTP 401 for upstream key issues so the client passcode gate isn't triggered erroneously
+    const cleanMsg = formatGroqErrorMessage(response.status, errorBody);
+    // Avoid returning HTTP 401 for upstream API key errors so the client passcode gate isn't triggered erroneously
     const mappedStatus = response.status === 401 ? 502 : response.status;
-    throw new OpenRouterError(cleanMsg, mappedStatus);
+    throw new GroqApiError(cleanMsg, mappedStatus);
   }
 
   if (!response.body) {
-    throw new OpenRouterError('OpenRouter returned an empty stream response.', 502);
+    throw new GroqApiError('Groq returned an empty stream response.', 502);
   }
 
-  return transformOpenRouterSseToTextStream(response.body, options.abortSignal);
+  return transformGroqSseToTextStream(response.body, options.abortSignal);
 }

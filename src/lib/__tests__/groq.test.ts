@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import analyzeHandler from '../../../api/analyze';
 import chatHandler from '../../../api/chat';
 import {
-  createOpenRouterTextStream,
-  DEFAULT_OPENROUTER_MODEL,
-  formatOpenRouterErrorMessage,
+  createGroqTextStream,
+  DEFAULT_GROQ_MODEL,
+  formatGroqErrorMessage,
   getConfiguredModel,
-  OpenRouterError,
-} from '../../../api/_lib/gemini';
+  GroqApiError,
+} from '../../../api/_lib/groq';
 
 function makeSseStream(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -34,50 +34,59 @@ async function readAllText(stream: ReadableStream<Uint8Array>): Promise<string> 
   return out;
 }
 
-describe('OpenRouter backend integration', () => {
-  const origKey = process.env.OPENROUTER_API_KEY;
-  const origModel = process.env.OPENROUTER_MODEL;
+describe('Groq backend integration', () => {
+  const origKey = process.env.GROQ_API_KEY;
+  const origModel = process.env.GROQ_MODEL;
   const origFetch = globalThis.fetch;
 
   afterEach(() => {
     globalThis.fetch = origFetch;
-    if (origKey === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = origKey;
-    if (origModel === undefined) delete process.env.OPENROUTER_MODEL;
-    else process.env.OPENROUTER_MODEL = origModel;
+    if (origKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = origKey;
+    if (origModel === undefined) delete process.env.GROQ_MODEL;
+    else process.env.GROQ_MODEL = origModel;
   });
 
-  it('defaults OPENROUTER_MODEL to openrouter/free and reads custom models when set', () => {
-    delete process.env.OPENROUTER_MODEL;
-    expect(getConfiguredModel()).toBe(DEFAULT_OPENROUTER_MODEL);
+  it('defaults GROQ_MODEL to openai/gpt-oss-120b and reads custom models when set', () => {
+    delete process.env.GROQ_MODEL;
+    expect(getConfiguredModel()).toBe(DEFAULT_GROQ_MODEL);
+    expect(DEFAULT_GROQ_MODEL).toBe('openai/gpt-oss-120b');
 
-    process.env.OPENROUTER_MODEL = 'anthropic/claude-3.5-sonnet';
-    expect(getConfiguredModel()).toBe('anthropic/claude-3.5-sonnet');
+    process.env.GROQ_MODEL = 'llama-3.3-70b-versatile';
+    expect(getConfiguredModel()).toBe('llama-3.3-70b-versatile');
   });
 
-  it('checks OPENROUTER_API_KEY in /api/analyze and /api/chat returning 503 when missing', async () => {
-    delete process.env.OPENROUTER_API_KEY;
-    delete process.env.OPENROUTER_MODEL;
+  it('checks GROQ_API_KEY in /api/analyze and /api/chat returning 503 when missing', async () => {
+    delete process.env.GROQ_API_KEY;
+    delete process.env.GROQ_MODEL;
 
     const getRes = await analyzeHandler.fetch(
       new Request('https://example.com/api/analyze', { method: 'GET' })
     );
     expect(getRes.status).toBe(200);
-    expect(await getRes.json()).toMatchObject({ model: 'openrouter/free' });
+    expect(await getRes.json()).toMatchObject({ model: 'openai/gpt-oss-120b' });
 
     const analyzeRes = await analyzeHandler.fetch(
       new Request('https://example.com/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          telemetry: { mode: 'one_on_one' },
-          excerpts: [{ id: 1, timeLabel: '2026-01-01 10:00', sender: 'Person A', text: 'Hi', buckets: ['baseline_opening'] }],
+          telemetry: { mode: 'one_on_one', participants: [] },
+          excerpts: [
+            {
+              id: 1,
+              timeLabel: '2026-01-01 10:00',
+              sender: 'Person A',
+              text: 'Hi',
+              buckets: ['baseline_opening'],
+            },
+          ],
         }),
       })
     );
     expect(analyzeRes.status).toBe(503);
     const analyzeErr = (await analyzeRes.json()) as { error: string };
-    expect(analyzeErr.error).toContain('OPENROUTER_API_KEY');
+    expect(analyzeErr.error).toContain('GROQ_API_KEY');
 
     const chatRes = await chatHandler.fetch(
       new Request('https://example.com/api/chat', {
@@ -86,7 +95,7 @@ describe('OpenRouter backend integration', () => {
         body: JSON.stringify({
           question: 'Who tries harder?',
           mode: 'one_on_one',
-          telemetrySummary: { mode: 'one_on_one' },
+          telemetrySummary: { mode: 'one_on_one', participants: [] },
           relevantMessages: [],
           history: [],
         }),
@@ -94,21 +103,21 @@ describe('OpenRouter backend integration', () => {
     );
     expect(chatRes.status).toBe(503);
     const chatErr = (await chatRes.json()) as { error: string };
-    expect(chatErr.error).toContain('OPENROUTER_API_KEY');
+    expect(chatErr.error).toContain('GROQ_API_KEY');
   });
 
-  it('sends OpenRouter headers and parses split SSE chunks, comments, and [DONE]', async () => {
-    process.env.OPENROUTER_API_KEY = 'sk-or-test-key';
-    delete process.env.OPENROUTER_MODEL;
+  it('sends Groq auth headers, ignores delta.reasoning, and parses split SSE chunks & [DONE]', async () => {
+    process.env.GROQ_API_KEY = 'gsk_test_key';
+    delete process.env.GROQ_MODEL;
 
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         makeSseStream([
-          ': OPENROUTER PROCESSING\n\n',
+          ': keepalive\n\n',
+          'data: {"choices":[{"delta":{"reasoning":"internal thought..."}}]}\n',
           'data: {"choices":[{"delta":{"content":"Bond "}}]}\n',
           'data: {"choices":[{"delta":{"content":"Health "}}]}\ndata: {"choices":[{"delta":{"conte',
-          'nt":"Score: 78"}}]}\n',
-          ': OPENROUTER PROCESSING\n',
+          'nt":"Score: 81"}}]}\n',
           'data: {"choices":[{"delta":{"content":" 🙏"}}]}\n\n',
           'data: [DONE]\n',
         ]),
@@ -117,43 +126,43 @@ describe('OpenRouter backend integration', () => {
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    const stream = await createOpenRouterTextStream({
+    const stream = await createGroqTextStream({
       systemInstruction: 'Be concise.',
       userPrompt: 'Analyze chat.',
     });
 
     const text = await readAllText(stream);
-    expect(text).toBe('Bond Health Score: 78 🙏');
+    expect(text).toBe('Bond Health Score: 81 🙏');
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     expect(init.headers).toMatchObject({
-      Authorization: 'Bearer sk-or-test-key',
+      Authorization: 'Bearer gsk_test_key',
       'Content-Type': 'application/json',
-      'HTTP-Referer': 'https://chatpsyche.vercel.app',
-      'X-Title': 'ChatPsyche',
     });
     const parsedBody = JSON.parse(String(init.body)) as {
       model: string;
       stream: boolean;
+      max_completion_tokens: number;
       messages: Array<{ role: string; content: string }>;
     };
-    expect(parsedBody.model).toBe('openrouter/free');
+    expect(parsedBody.model).toBe('openai/gpt-oss-120b');
     expect(parsedBody.stream).toBe(true);
+    expect(parsedBody.max_completion_tokens).toBe(8192);
     expect(parsedBody.messages).toHaveLength(2);
   });
 
   it.each([
-    [429, '{"error":{"message":"Rate limit exceeded"}}'],
+    [429, '{"error":{"message":"Rate limit reached"}}'],
     [502, '{"error":{"message":"Bad gateway"}}'],
     [503, '{"error":{"message":"Service unavailable"}}'],
-    [404, '{"error":{"message":"No endpoints found for custom/model — provider unavailable"}}'],
+    [404, '{"error":{"message":"model_not_found: custom/model"}}'],
   ])(
-    'automatically retries once with openrouter/free when custom model fails (%i)',
+    'automatically retries once with openai/gpt-oss-120b when custom model fails (%i)',
     async (statusCode, errorBody) => {
-      process.env.OPENROUTER_API_KEY = 'sk-or-test-key';
-      process.env.OPENROUTER_MODEL = 'custom/premium-model';
+      process.env.GROQ_API_KEY = 'gsk_test_key';
+      process.env.GROQ_MODEL = 'custom/other-model';
 
       const fetchMock = vi
         .fn()
@@ -169,7 +178,7 @@ describe('OpenRouter backend integration', () => {
         );
       globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-      const stream = await createOpenRouterTextStream({
+      const stream = await createGroqTextStream({
         systemInstruction: 'System',
         userPrompt: 'Prompt',
       });
@@ -179,41 +188,36 @@ describe('OpenRouter backend integration', () => {
 
       const firstBody = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
       const secondBody = JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body));
-      expect(firstBody.model).toBe('custom/premium-model');
-      expect(secondBody.model).toBe('openrouter/free');
+      expect(firstBody.model).toBe('custom/other-model');
+      expect(secondBody.model).toBe('openai/gpt-oss-120b');
     }
   );
 
   it('returns clean human-readable errors instead of raw nested JSON', async () => {
-    process.env.OPENROUTER_API_KEY = 'sk-or-test-key';
-    process.env.OPENROUTER_MODEL = 'openrouter/free';
+    process.env.GROQ_API_KEY = 'gsk_test_key';
+    process.env.GROQ_MODEL = 'openai/gpt-oss-120b';
 
     const nestedPayload = JSON.stringify({
       error: {
-        message: 'Provider returned error',
-        code: 502,
-        metadata: {
-          raw: JSON.stringify({
-            error: { message: 'Upstream model capacity reached' },
-          }),
-        },
+        message: 'Upstream capacity reached for openai/gpt-oss-120b',
+        type: 'server_error',
+        code: 'service_unavailable',
       },
     });
 
-    const human = formatOpenRouterErrorMessage(502, nestedPayload);
-    expect(human).toContain('Upstream model capacity reached');
+    const human = formatGroqErrorMessage(503, nestedPayload);
+    expect(human).toContain('Upstream capacity reached for openai/gpt-oss-120b');
     expect(human).not.toContain('{');
-    expect(human).not.toContain('metadata');
 
     globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(nestedPayload, { status: 502 })
+      new Response(nestedPayload, { status: 503 })
     ) as unknown as typeof fetch;
 
     await expect(
-      createOpenRouterTextStream({
+      createGroqTextStream({
         systemInstruction: 'System',
         userPrompt: 'Prompt',
       })
-    ).rejects.toThrowError(OpenRouterError);
+    ).rejects.toThrowError(GroqApiError);
   });
 });

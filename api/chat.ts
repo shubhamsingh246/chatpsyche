@@ -1,5 +1,5 @@
 import type { ChatQARequestPayload } from '../src/types/chat.js';
-import { createOpenRouterTextStream, OpenRouterError } from './_lib/gemini.js';
+import { createGroqTextStream, GroqApiError } from './_lib/groq.js';
 import {
   enforcePasscodeGate,
   jsonError,
@@ -85,10 +85,10 @@ export default {
       return jsonError(400, 'Question is too long (max 1000 characters).', 'QUESTION_TOO_LONG');
     }
 
-    if (!process.env.OPENROUTER_API_KEY?.trim()) {
+    if (!process.env.GROQ_API_KEY?.trim()) {
       return jsonError(
         503,
-        'OPENROUTER_API_KEY is not configured on the server. Add it in .env.local or Vercel Environment Variables.',
+        'GROQ_API_KEY is not configured on the server. Add it in .env.local or Vercel Environment Variables.',
         'MISSING_API_KEY'
       );
     }
@@ -98,11 +98,11 @@ export default {
     const userPrompt = formatChatQAPrompt(body);
 
     try {
-      const stream = await createOpenRouterTextStream({
+      const stream = await createGroqTextStream({
         systemInstruction,
         userPrompt,
         temperature: 0.45,
-        maxOutputTokens: 2048,
+        maxOutputTokens: 4096,
         abortSignal: request.signal,
       });
 
@@ -115,13 +115,13 @@ export default {
         },
       });
     } catch (err) {
-      if (err instanceof OpenRouterError) {
-        return jsonError(err.status, err.message, 'OPENROUTER_ERROR');
+      if (err instanceof GroqApiError) {
+        return jsonError(err.status, err.message, 'GROQ_ERROR');
       }
       return jsonError(
         502,
         err instanceof Error ? err.message : 'Failed to stream chat response.',
-        'OPENROUTER_ERROR'
+        'GROQ_ERROR'
       );
     }
   },

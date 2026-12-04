@@ -23,7 +23,7 @@ function makeOkSseResponse() {
 
 describe('API guardrails', () => {
   const originalAccessCode = process.env.APP_ACCESS_CODE;
-  const originalApiKey = process.env.OPENROUTER_API_KEY;
+  const originalApiKey = process.env.GROQ_API_KEY;
   const originalFetch = globalThis.fetch;
 
   afterEach(() => {
@@ -34,9 +34,9 @@ describe('API guardrails', () => {
       process.env.APP_ACCESS_CODE = originalAccessCode;
     }
     if (originalApiKey === undefined) {
-      delete process.env.OPENROUTER_API_KEY;
+      delete process.env.GROQ_API_KEY;
     } else {
-      process.env.OPENROUTER_API_KEY = originalApiKey;
+      process.env.GROQ_API_KEY = originalApiKey;
     }
   });
 
@@ -74,7 +74,7 @@ describe('API guardrails', () => {
 
   it('allows unlimited consecutive analyze and chat requests from the same IP with no 429 rate limiting', async () => {
     delete process.env.APP_ACCESS_CODE;
-    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.GROQ_API_KEY = 'gsk_test_key';
     globalThis.fetch = vi.fn().mockImplementation(() => Promise.resolve(makeOkSseResponse())) as unknown as typeof fetch;
 
     for (let i = 0; i < 8; i++) {
