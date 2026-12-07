@@ -1,6 +1,7 @@
 /**
  * Combined English + Hindi (Devanagari) + Hinglish stop-words and psychological signal lexicons.
  */
+import type { SignalKind } from '../types/chat';
 
 export const STOP_WORDS = new Set<string>([
   // Prompt-specified Hinglish stop-words
@@ -538,6 +539,32 @@ const APOLOGY_REGEX = compilePhraseRegex(APOLOGY_PHRASES);
 const AFFECTION_REGEX = compilePhraseRegex(AFFECTION_PHRASES);
 const CONFLICT_REGEX = compilePhraseRegex(CONFLICT_PHRASES);
 
+const SIGNAL_REGEX_MAP: Record<SignalKind, RegExp> = {
+  apology: APOLOGY_REGEX,
+  affection: AFFECTION_REGEX,
+  conflict: CONFLICT_REGEX,
+};
+
+export function extractSignalEvidence(
+  text: string,
+  signal: SignalKind
+): { hits: number; matchedPhrases: string[] } {
+  if (!text) return { hits: 0, matchedPhrases: [] };
+  const matches = text.match(SIGNAL_REGEX_MAP[signal]);
+  if (!matches) return { hits: 0, matchedPhrases: [] };
+
+  const seen = new Set<string>();
+  const matchedPhrases: string[] = [];
+  for (const match of matches) {
+    const key = match.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      matchedPhrases.push(match);
+    }
+  }
+  return { hits: matches.length, matchedPhrases };
+}
+
 export function countLexiconHits(text: string): {
   apologyHits: number;
   affectionHits: number;
@@ -546,13 +573,9 @@ export function countLexiconHits(text: string): {
   if (!text) {
     return { apologyHits: 0, affectionHits: 0, conflictHits: 0 };
   }
-  const apologyMatches = text.match(APOLOGY_REGEX);
-  const affectionMatches = text.match(AFFECTION_REGEX);
-  const conflictMatches = text.match(CONFLICT_REGEX);
-
   return {
-    apologyHits: apologyMatches ? apologyMatches.length : 0,
-    affectionHits: affectionMatches ? affectionMatches.length : 0,
-    conflictHits: conflictMatches ? conflictMatches.length : 0,
+    apologyHits: extractSignalEvidence(text, 'apology').hits,
+    affectionHits: extractSignalEvidence(text, 'affection').hits,
+    conflictHits: extractSignalEvidence(text, 'conflict').hits,
   };
 }

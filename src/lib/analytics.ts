@@ -8,8 +8,11 @@ import type {
   ParsedMessage,
   ParseStats,
   ParticipantStats,
+  SignalKind,
+  SignalMessageEvidence,
   SilenceGap,
 } from '../types/chat';
+import { extractSignalEvidence } from './lexicons';
 import { tokenizeMeaningfulWords } from './whatsappParser';
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
@@ -44,6 +47,49 @@ function computeMedian(values: number[]): number | null {
   const raw =
     sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
   return Math.round(raw * 10) / 10;
+}
+
+function computeAverage(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sum = values.reduce((acc, v) => acc + v, 0);
+  return Math.round((sum / values.length) * 10) / 10;
+}
+
+const SIGNAL_HIT_FIELD_MAP: Record<
+  SignalKind,
+  'apologyHits' | 'affectionHits' | 'conflictHits'
+> = {
+  apology: 'apologyHits',
+  affection: 'affectionHits',
+  conflict: 'conflictHits',
+};
+
+/**
+ * Returns individual messages for a participant that contributed to Apologies, Affection, or Conflict counts.
+ */
+export function collectSignalMessagesForSender(
+  messages: ParsedMessage[],
+  sender: string,
+  signal: SignalKind,
+  limit = 500
+): SignalMessageEvidence[] {
+  const hitField = SIGNAL_HIT_FIELD_MAP[signal];
+  const matched: SignalMessageEvidence[] = [];
+
+  for (const msg of messages) {
+    if (msg.sender !== sender || msg[hitField] <= 0) continue;
+    const evidence = extractSignalEvidence(msg.text, signal);
+    matched.push({
+      id: msg.id,
+      timeLabel: msg.timeLabel,
+      sender: msg.sender,
+      text: msg.text,
+      hits: evidence.hits || msg[hitField],
+      matchedPhrases: evidence.matchedPhrases,
+    });
+  }
+
+  return matched.length > limit ? matched.slice(-limit) : matched;
 }
 
 function truncatePreview(text: string, maxLen = 70): string {
@@ -392,10 +438,11 @@ export function computeChatTelemetry(
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([month, data]) => {
       const perSenderMedianReplyMinutes: Record<string, number | null> = {};
+      const perSenderAvgReplyMinutes: Record<string, number | null> = {};
       for (const p of participants) {
-        perSenderMedianReplyMinutes[p.name] = computeMedian(
-          data.perSenderLatencies[p.name] ?? []
-        );
+        const latencies = data.perSenderLatencies[p.name] ?? [];
+        perSenderMedianReplyMinutes[p.name] = computeMedian(latencies);
+        perSenderAvgReplyMinutes[p.name] = computeAverage(latencies);
       }
 
       return {
@@ -404,7 +451,9 @@ export function computeChatTelemetry(
         totalMessages: data.totalMessages,
         perSenderCounts: data.perSenderCounts,
         medianReplyMinutes: computeMedian(data.allLatencies),
+        avgReplyMinutes: computeAverage(data.allLatencies),
         perSenderMedianReplyMinutes,
+        perSenderAvgReplyMinutes,
       };
     });
 

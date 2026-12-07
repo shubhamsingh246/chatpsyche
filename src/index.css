@@ -1,75 +1,186 @@
 @import "tailwindcss";
 
+@theme {
+  --font-display: "Bricolage Grotesque", "Onest", "Noto Sans Devanagari", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Onest", "Noto Sans Devanagari", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
+    --bg-canvas: #f3f1ec;
+    --bg-surface: #fcfbf8;
+    --bg-underlay: #f7f5ef;
+    --bg-subtle: #ece9e0;
+    --text-primary: #161614;
+    --text-secondary: #525049;
+    --text-muted: #737067;
+    --border-hairline: #dcd8cc;
+    --border-strong: #c6c1b3;
+    --accent: #175943;
+    --accent-hover: #114433;
+    --accent-soft: #e8f2ed;
   }
 
   body {
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
-    background-color: #070a11;
-    color: #f1f5f9;
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    caret-color: var(--accent);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  ::selection {
+    background-color: rgba(23, 89, 67, 0.16);
+    color: #114433;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 
-/* Custom sleek dark scrollbar */
+/* Tactile drafting paper grid + soft daylight surface */
+.paper-canvas {
+  background-color: #f3f1ec;
+  background-image:
+    radial-gradient(ellipse 85% 65% at 50% 0%, rgba(255, 255, 255, 0.72), transparent 72%),
+    linear-gradient(to right, rgba(22, 22, 20, 0.042) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(22, 22, 20, 0.042) 1px, transparent 1px);
+  background-size: 100% 100%, 36px 36px, 36px 36px;
+}
+
+/* Subtle organic paper fiber grain */
+.paper-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+/* Fine horizontal ruled lines for notebook / dossier zones */
+.paper-ruled {
+  background-image: linear-gradient(to bottom, transparent 27px, rgba(22, 22, 20, 0.045) 28px);
+  background-size: 100% 28px;
+}
+
+/* Tactile ivory paper sheet with subtle elevation */
+.paper-sheet {
+  background-color: #fcfbf8;
+  border: 1px solid #d8d4c9;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(22, 22, 20, 0.04),
+    0 10px 26px -14px rgba(22, 22, 20, 0.12);
+}
+
+/* Quiet light scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b101b;
+  background: #ece9e0;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #243047;
+  background: #c6c1b3;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #374868;
+  background: #a59f8f;
 }
 
-/* Markdown report prose styling */
+/* Subtle content arrival */
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view-enter {
+    animation: none;
+  }
+}
+
+/* Editorial light-paper Markdown prose styling */
+.psych-prose {
+  color: #242420;
+  font-size: 0.96rem;
+  line-height: 1.72;
+}
+
 .psych-prose h1 {
+  font-family: var(--font-display);
   font-size: 1.5rem;
   font-weight: 700;
-  color: #f8fafc;
-  margin-top: 1.75rem;
+  color: #161614;
+  margin-top: 2rem;
   margin-bottom: 0.75rem;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
 }
 
 .psych-prose h2 {
-  font-size: 1.25rem;
-  font-weight: 700;
-  color: #6ee7b7;
-  margin-top: 1.75rem;
-  margin-bottom: 0.65rem;
-  padding-bottom: 0.4rem;
-  border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #161614;
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid #dcd8cc;
+  letter-spacing: -0.02em;
+}
+
+.psych-prose h2:first-child {
+  margin-top: 0;
 }
 
 .psych-prose h3 {
-  font-size: 1.05rem;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
   font-weight: 600;
-  color: #e2e8f0;
-  margin-top: 1.25rem;
+  color: #242420;
+  margin-top: 1.35rem;
   margin-bottom: 0.45rem;
 }
 
 .psych-prose p {
-  color: #cbd5e1;
-  line-height: 1.7;
-  margin-bottom: 0.85rem;
+  color: #2c2c27;
+  line-height: 1.72;
+  margin-bottom: 0.9rem;
 }
 
 .psych-prose ul,
 .psych-prose ol {
   margin-left: 1.25rem;
-  margin-bottom: 0.9rem;
-  color: #cbd5e1;
+  margin-bottom: 0.95rem;
+  color: #2c2c27;
 }
 
 .psych-prose ul {
@@ -82,49 +193,50 @@
 
 .psych-prose li {
   margin-bottom: 0.4rem;
-  line-height: 1.65;
+  line-height: 1.68;
 }
 
 .psych-prose strong {
-  color: #f8fafc;
+  color: #161614;
   font-weight: 600;
 }
 
 .psych-prose blockquote {
-  border-left: 3px solid #10b981;
-  background: rgba(16, 185, 129, 0.08);
+  border-left: 2.5px solid #175943;
+  background: #f2f7f4;
   padding: 0.65rem 1rem;
   border-radius: 0 0.5rem 0.5rem 0;
-  margin: 0.85rem 0;
-  color: #d1fae5;
+  margin: 0.95rem 0;
+  color: #1d3b2f;
   font-size: 0.93rem;
 }
 
 .psych-prose code {
-  background: rgba(30, 41, 59, 0.9);
-  color: #a7f3d0;
-  padding: 0.12rem 0.35rem;
-  border-radius: 0.3rem;
-  font-size: 0.875em;
+  font-family: var(--font-mono);
+  background: #ece9e0;
+  color: #114433;
+  padding: 0.12rem 0.38rem;
+  border-radius: 0.35rem;
+  font-size: 0.85em;
 }
 
 .psych-prose table {
   width: 100%;
   border-collapse: collapse;
   margin: 1rem 0;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
 }
 
 .psych-prose th,
 .psych-prose td {
-  border: 1px solid #334155;
-  padding: 0.5rem 0.75rem;
+  border: 1px solid #dcd8cc;
+  padding: 0.55rem 0.75rem;
   text-align: left;
 }
 
 .psych-prose th {
-  background: rgba(30, 41, 59, 0.75);
-  color: #f1f5f9;
+  background: #ece9e0;
+  color: #161614;
   font-weight: 600;
 }
 
@@ -134,9 +246,11 @@
     color-scheme: light;
   }
 
-  body {
+  body,
+  .paper-canvas {
     background: #ffffff !important;
-    color: #0f172a !important;
+    background-image: none !important;
+    color: #161614 !important;
   }
 
   .no-print {
@@ -145,32 +259,9 @@
 
   .print-container {
     background: #ffffff !important;
-    color: #0f172a !important;
+    color: #161614 !important;
     border: none !important;
     box-shadow: none !important;
     padding: 0 !important;
-  }
-
-  .psych-prose h1,
-  .psych-prose h2,
-  .psych-prose h3,
-  .psych-prose strong {
-    color: #0f172a !important;
-  }
-
-  .psych-prose h2 {
-    border-bottom-color: #cbd5e1 !important;
-  }
-
-  .psych-prose p,
-  .psych-prose li,
-  .psych-prose td {
-    color: #1e293b !important;
-  }
-
-  .psych-prose blockquote {
-    background: #f8fafc !important;
-    border-left-color: #059669 !important;
-    color: #0f172a !important;
   }
 }

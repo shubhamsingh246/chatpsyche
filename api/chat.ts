@@ -1,57 +1,73 @@
 import type { ChatQARequestPayload } from '../src/types/chat.js';
-import { createGroqTextStream, GroqApiError } from './_lib/groq.js';
+import {
+  AI_RETRY_WAIT_MESSAGE,
+  createGroqTextStream,
+  GroqApiError,
+} from './_lib/groq.js';
 import {
   enforcePasscodeGate,
   jsonError,
   readValidatedJsonBody,
 } from './_lib/guardrails.js';
 import { buildChatQASystemPrompt } from './_lib/prompts.js';
+import {
+  compactTelemetryForPrompt,
+  estimateTokens,
+  truncateCompactText,
+} from './_lib/promptBudget.js';
 
-function formatChatQAPrompt(payload: ChatQARequestPayload): string {
-  const telemetry = payload.telemetrySummary;
-  const compactTelemetry = {
-    mode: telemetry.mode,
-    overview: telemetry.overview,
-    participants: (telemetry.participants ?? []).slice(0, 15).map((p) => ({
-      name: p.name,
-      messageSharePct: p.messageSharePct,
-      messageCount: p.messageCount,
-      avgWordsPerMessage: p.avgWordsPerMessage,
-      initiationCount: p.initiationCount,
-      initiationSharePct: p.initiationSharePct,
-      burstCount: p.burstCount,
-      questionRatioPct: p.questionRatioPct,
-      medianReplyMinutes: p.medianReplyMinutes,
-      apologyCount: p.apologyCount,
-      affectionCount: p.affectionCount,
-      conflictCount: p.conflictCount,
-      conversationKillerCount: p.conversationKillerCount,
-    })),
-    monthlyTrends: telemetry.monthlyTrends,
-    longestSilences: telemetry.longestSilences,
-    groupExtras: telemetry.groupExtras,
-  };
+const CHAT_MAX_OUTPUT_TOKENS = 1700;
+const CHAT_MAX_INPUT_TOKENS = 5200;
+
+function formatChatQAPrompt(
+  payload: ChatQARequestPayload,
+  systemInstruction: string
+): string {
+  const compactTelemetry = compactTelemetryForPrompt(payload.telemetrySummary);
+  const telemetryJson = JSON.stringify(compactTelemetry);
 
   const recentHistory = (payload.history ?? [])
-    .slice(-8)
-    .map((turn) => `${turn.role === 'user' ? 'User' : 'Analyst'}: ${turn.content}`)
+    .slice(-4)
+    .map((turn) => `${turn.role === 'user' ? 'User' : 'Analyst'}: ${truncateCompactText(turn.content, 400)}`)
     .join('\n\n');
 
-  const retrievedBlock = payload.relevantMessages
-    .slice(0, 90)
-    .map((m) => `[${m.timeLabel}] ${m.sender}: ${m.text}`)
-    .join('\n');
+  const questionBlock = `### USER'S QUESTION\n${payload.question.trim()}`;
+  const historyBlock = recentHistory ? `### PREVIOUS Q&A TURNS\n${recentHistory}\n\n` : '';
+  const basePrompt = `### TELEMETRY (JSON)\n\`\`\`json\n${telemetryJson}\n\`\`\`\n\n`;
 
-  return `### STATISTICAL TELEMETRY SUMMARY
-\`\`\`json
-${JSON.stringify(compactTelemetry, null, 2)}
-\`\`\`
+  const remainingTokens = Math.max(
+    500,
+    CHAT_MAX_INPUT_TOKENS -
+      estimateTokens(systemInstruction) -
+      estimateTokens(basePrompt) -
+      estimateTokens(historyBlock) -
+      estimateTokens(questionBlock) -
+      80
+  );
 
-### TOP ${Math.min(90, payload.relevantMessages.length)} RELEVANT LOCAL CHAT MESSAGES
-${retrievedBlock || '(No matching messages retrieved)'}
+  const candidates = payload.relevantMessages
+    .slice(0, 180)
+    .map((m, idx) => ({ m, idx }));
+  candidates.sort((a, b) => b.m.score - a.m.score || a.idx - b.idx);
 
-${recentHistory ? `### PREVIOUS Q&A TURNS\n${recentHistory}\n\n` : ''}### USER'S QUESTION
-${payload.question.trim()}`;
+  const chosen: Array<{ idx: number; line: string }> = [];
+  let usedTokens = 0;
+  for (const item of candidates) {
+    const line = `[${item.m.timeLabel}] ${item.m.sender}: ${truncateCompactText(item.m.text, 200)}`;
+    const lineTokens = estimateTokens(line) + 1;
+    if (usedTokens + lineTokens > remainingTokens && chosen.length >= 12) {
+      continue;
+    }
+    chosen.push({ idx: item.idx, line });
+    usedTokens += lineTokens;
+  }
+
+  chosen.sort((a, b) => a.idx - b.idx);
+  const retrievedBlock = chosen.map((c) => c.line).join('\n');
+
+  return `${basePrompt}### RELEVANT LOCAL CHAT MESSAGES (${chosen.length} messages)\n${
+    retrievedBlock || '(No matching messages retrieved)'
+  }\n\n${historyBlock}${questionBlock}`;
 }
 
 export default {
@@ -95,14 +111,14 @@ export default {
 
     const mode = body.mode === 'group' ? 'group' : 'one_on_one';
     const systemInstruction = buildChatQASystemPrompt(mode, body.relationshipContext);
-    const userPrompt = formatChatQAPrompt(body);
+    const userPrompt = formatChatQAPrompt(body, systemInstruction);
 
     try {
       const stream = await createGroqTextStream({
         systemInstruction,
         userPrompt,
         temperature: 0.45,
-        maxOutputTokens: 4096,
+        maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
         abortSignal: request.signal,
       });
 
@@ -118,11 +134,7 @@ export default {
       if (err instanceof GroqApiError) {
         return jsonError(err.status, err.message, 'GROQ_ERROR');
       }
-      return jsonError(
-        502,
-        err instanceof Error ? err.message : 'Failed to stream chat response.',
-        'GROQ_ERROR'
-      );
+      return jsonError(502, AI_RETRY_WAIT_MESSAGE, 'GROQ_ERROR');
     }
   },
 };

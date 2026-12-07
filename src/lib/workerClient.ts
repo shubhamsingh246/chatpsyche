@@ -1,6 +1,8 @@
 import type {
   ProcessedChatState,
   RetrievedMessageContext,
+  SignalKind,
+  SignalMessageEvidence,
   WorkerProgressStage,
 } from '../types/chat';
 import type { WorkerInboundMessage, WorkerOutboundMessage } from '../workers/chatProcessor.worker';
@@ -42,6 +44,8 @@ class ChatWorkerClient {
           } satisfies ProcessedChatState);
         } else if (msg.type === 'SEARCH_RESULT') {
           entry.resolve(msg.contexts);
+        } else if (msg.type === 'SIGNAL_MESSAGES_RESULT') {
+          entry.resolve(msg.messages);
         }
       };
       this.worker.onerror = (err) => {
@@ -103,10 +107,21 @@ class ChatWorkerClient {
     );
   }
 
-  searchMessages(query: string, limit = 90): Promise<RetrievedMessageContext[]> {
+  searchMessages(query: string, limit = 180): Promise<RetrievedMessageContext[]> {
     return this.call<RetrievedMessageContext[]>({
       type: 'SEARCH',
       payload: { query, limit },
+    });
+  }
+
+  getSignalMessages(
+    sender: string,
+    signal: SignalKind,
+    limit = 500
+  ): Promise<SignalMessageEvidence[]> {
+    return this.call<SignalMessageEvidence[]>({
+      type: 'GET_SIGNAL_MESSAGES',
+      payload: { sender, signal, limit },
     });
   }
 }

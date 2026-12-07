@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeChatTelemetry } from '../analytics';
+import { collectSignalMessagesForSender, computeChatTelemetry } from '../analytics';
 import { DEMO_GROUP_CHAT, DEMO_ONE_ON_ONE_CHAT } from '../demoChats';
 import { buildStratifiedSampleBundle } from '../sampler';
 import { buildSearchIndex, retrieveRelevantContexts } from '../search';
@@ -31,9 +31,17 @@ describe('analytics engine', () => {
 
     // Aarav reply latency: 10:10 -> 10:12 = 2m; Feb 3 46h gap (>12h) is excluded!
     expect(aarav.medianReplyMinutes).toBe(2);
-    // Meera reply latencies: 10m and 30m -> median 20m
+    // Meera reply latencies: 10m and 30m -> median 20m, avg 20m; overall avg (10+2+30)/3 = 14m
     expect(meera.medianReplyMinutes).toBe(20);
     expect(meera.conversationKillerCount).toBe(1);
+    expect(telemetry.monthlyTrends[0].medianReplyMinutes).toBe(10);
+    expect(telemetry.monthlyTrends[0].avgReplyMinutes).toBe(14);
+    expect(telemetry.monthlyTrends[0].perSenderAvgReplyMinutes?.Meera).toBe(20);
+
+    const meeraApologies = collectSignalMessagesForSender(parsed.messages, 'Meera', 'apology');
+    expect(meeraApologies).toHaveLength(1);
+    expect(meeraApologies[0].text).toContain('Sorry');
+    expect(meeraApologies[0].matchedPhrases.some((w) => w.toLowerCase() === 'sorry')).toBe(true);
 
     expect(telemetry.longestSilences[0].lastSender).toBe('Meera');
     expect(telemetry.longestSilences[0].brokenBy).toBe('Aarav');

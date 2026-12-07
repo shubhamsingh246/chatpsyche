@@ -32,5 +32,13 @@ describe('sampler and local search retriever', () => {
     expect(marchFight.length).toBeLessThanOrEqual(90);
     expect(marchFight.some((m) => m.timeLabel.startsWith('2026-03'))).toBe(true);
     expect(marchFight.some((m) => /chup|bakwas|guilt/i.test(m.text))).toBe(true);
+
+    const fullChatContext = retrieveRelevantContexts(
+      'Give me full picture of the relationship',
+      parsed.messages,
+      index,
+      180
+    );
+    expect(fullChatContext.length).toBe(parsed.messages.length);
   });
 });

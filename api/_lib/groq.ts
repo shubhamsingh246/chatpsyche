@@ -1,5 +1,6 @@
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
+export const DEFAULT_MAX_COMPLETION_TOKENS = 2400;
 
 export function getConfiguredModel(): string {
   const configured = process.env.GROQ_MODEL?.trim();
@@ -53,45 +54,21 @@ function tryExtractNestedMessage(raw: unknown, depth = 0): string | null {
  * Extracts a clean, human-readable error message from Groq error payloads
  * without leaking raw nested JSON blobs.
  */
-export function formatGroqErrorMessage(status: number, rawBody: string): string {
-  let extracted: string | null = null;
+export const AI_RETRY_WAIT_MESSAGE =
+  'Please wait for 60 seconds before you request another report.';
 
+export function formatGroqErrorMessage(status: number, rawBody: string): string {
+  void status;
   if (rawBody && rawBody.trim()) {
     try {
-      const parsed = JSON.parse(rawBody) as unknown;
-      extracted = tryExtractNestedMessage(parsed);
+      // Inspect upstream JSON structure without exposing AI provider details to clients.
+      tryExtractNestedMessage(JSON.parse(rawBody) as unknown);
     } catch {
-      const plain = rawBody.trim();
-      if (!plain.startsWith('{') && !plain.startsWith('<')) {
-        extracted = plain.slice(0, 240);
-      }
+      // Ignore unparseable bodies and keep the safe user-facing wait message.
     }
   }
 
-  if (status === 401) {
-    return 'Invalid Groq API key. Please check GROQ_API_KEY on the server.';
-  }
-  if (status === 413) {
-    return extracted
-      ? `Prompt exceeded Groq model limits: ${extracted}`
-      : 'Prompt exceeded Groq token limits for this request.';
-  }
-  if (status === 429) {
-    return extracted
-      ? `Groq rate limit reached: ${extracted}`
-      : 'Groq API is currently rate-limited. Please wait a moment and try again.';
-  }
-  if (status === 502 || status === 503 || status === 504) {
-    return extracted
-      ? `Groq service temporarily unavailable: ${extracted}`
-      : 'Groq API is temporarily unavailable. Please try again in a moment.';
-  }
-
-  if (extracted) {
-    return extracted;
-  }
-
-  return `Groq API returned an unexpected error (HTTP ${status}). Please try again.`;
+  return AI_RETRY_WAIT_MESSAGE;
 }
 
 function isTransientOrUnavailableFailure(status: number, rawBody: string): boolean {
@@ -117,22 +94,28 @@ async function requestGroqCompletion(options: {
   maxCompletionTokens: number;
   abortSignal?: AbortSignal;
 }): Promise<Response> {
+  const body: Record<string, unknown> = {
+    model: options.model,
+    stream: true,
+    temperature: options.temperature,
+    max_completion_tokens: options.maxCompletionTokens,
+    messages: [
+      { role: 'system', content: options.systemInstruction },
+      { role: 'user', content: options.userPrompt },
+    ],
+  };
+
+  if (options.model.startsWith('openai/gpt-oss')) {
+    body.reasoning_effort = 'low';
+  }
+
   return fetch(GROQ_ENDPOINT, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${options.apiKey}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      model: options.model,
-      stream: true,
-      temperature: options.temperature,
-      max_completion_tokens: options.maxCompletionTokens,
-      messages: [
-        { role: 'system', content: options.systemInstruction },
-        { role: 'user', content: options.userPrompt },
-      ],
-    }),
+    body: JSON.stringify(body),
     signal: options.abortSignal,
   });
 }
@@ -233,13 +216,9 @@ export function transformGroqSseToTextStream(
             }
           }
         }
-      } catch (err) {
+      } catch {
         if (!abortSignal?.aborted) {
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'Connection interrupted while streaming response.';
-          controller.enqueue(encoder.encode(`\n\n> **Error:** ${msg}\n`));
+          controller.enqueue(encoder.encode(`\n\n> **Error:** ${AI_RETRY_WAIT_MESSAGE}\n`));
         }
       } finally {
         await reader.cancel().catch(() => {});
@@ -267,7 +246,7 @@ export async function createGroqTextStream(options: {
 
   const configuredModel = getConfiguredModel();
   const temperature = options.temperature ?? 0.55;
-  const maxCompletionTokens = options.maxOutputTokens ?? 8192;
+  const maxCompletionTokens = options.maxOutputTokens ?? DEFAULT_MAX_COMPLETION_TOKENS;
 
   let response: Response;
   try {
@@ -281,10 +260,7 @@ export async function createGroqTextStream(options: {
       abortSignal: options.abortSignal,
     });
   } catch {
-    throw new GroqApiError(
-      'Unable to reach Groq API. Please check network connectivity and try again.',
-      502
-    );
+    throw new GroqApiError(AI_RETRY_WAIT_MESSAGE, 502);
   }
 
   if (!response.ok) {
@@ -306,10 +282,7 @@ export async function createGroqTextStream(options: {
           abortSignal: options.abortSignal,
         });
       } catch {
-        throw new GroqApiError(
-          `Primary model was unavailable and fallback to ${DEFAULT_GROQ_MODEL} failed due to a network error.`,
-          502
-        );
+        throw new GroqApiError(AI_RETRY_WAIT_MESSAGE, 502);
       }
 
       if (!fallbackResponse.ok) {
@@ -320,7 +293,7 @@ export async function createGroqTextStream(options: {
       }
 
       if (!fallbackResponse.body) {
-        throw new GroqApiError('Groq returned an empty stream response.', 502);
+        throw new GroqApiError(AI_RETRY_WAIT_MESSAGE, 502);
       }
 
       return transformGroqSseToTextStream(fallbackResponse.body, options.abortSignal);
@@ -333,7 +306,7 @@ export async function createGroqTextStream(options: {
   }
 
   if (!response.body) {
-    throw new GroqApiError('Groq returned an empty stream response.', 502);
+    throw new GroqApiError(AI_RETRY_WAIT_MESSAGE, 502);
   }
 
   return transformGroqSseToTextStream(response.body, options.abortSignal);

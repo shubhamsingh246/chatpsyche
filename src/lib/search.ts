@@ -169,14 +169,14 @@ export function buildSearchIndex(
 }
 
 /**
- * Retrieves up to `limit` (default 90) chronologically ordered relevant message contexts
+ * Retrieves up to `limit` (default 180) chronologically ordered relevant message contexts
  * matching TF-IDF keywords, participant names, dates/months, and psychological intent signals.
  */
 export function retrieveRelevantContexts(
   query: string,
   messages: ParsedMessage[],
   index: LocalSearchIndex,
-  limit = 90
+  limit = 180
 ): RetrievedMessageContext[] {
   if (messages.length === 0) return [];
   if (messages.length <= limit) {
@@ -275,13 +275,13 @@ export function retrieveRelevantContexts(
   }
 
   // 5. Fallback if broad open-ended question had sparse hits
-  if (scores.size < Math.min(30, limit)) {
-    const step = Math.max(1, Math.floor(messages.length / 45));
+  if (scores.size < Math.min(120, limit)) {
+    const step = Math.max(1, Math.floor(messages.length / 95));
     for (let i = 0; i < messages.length; i += step) {
       addScore(i, 0.35);
     }
-    for (let i = Math.max(0, messages.length - 25); i < messages.length; i++) {
-      addScore(i, 0.6);
+    for (let i = Math.max(0, messages.length - 40); i < messages.length; i++) {
+      addScore(i, 0.65);
     }
   }
 

@@ -1,22 +1,41 @@
 export type ChatFormat = 'android' | 'ios' | 'unknown';
 export type ChatMode = 'one_on_one' | 'group';
 
-export type OneOnOneContext =
-  | 'Romantic / Dating'
-  | 'Situationship / Complicated'
-  | 'Close Friendship'
-  | 'Family'
-  | 'Work / Other';
+export const ONE_ON_ONE_CONTEXTS = [
+  'Romantic / Dating',
+  'Situationship / Complicated',
+  'Ex-Partner / Post-Breakup',
+  'Close Friendship',
+  'Family',
+  'Work / Professional',
+  'Other',
+] as const;
 
-export type GroupContext =
-  | 'Friend Circle'
-  | 'Family Group'
-  | 'College / Hostel Gang'
-  | 'Work / Team Group'
-  | 'Other Group';
+export const GROUP_CONTEXTS = [
+  'Friend Circle',
+  'College / Hostel Gang',
+  'Family Group',
+  'Work / Team Group',
+  'Community / Hobby Group',
+  'Other Group',
+] as const;
+
+export type OneOnOneContext = (typeof ONE_ON_ONE_CONTEXTS)[number];
+
+export type GroupContext = (typeof GROUP_CONTEXTS)[number];
 
 export type RelationshipContext = OneOnOneContext | GroupContext;
 export type AnalysisTone = 'balanced' | 'brutal';
+export type SignalKind = 'apology' | 'affection' | 'conflict';
+
+export interface SignalMessageEvidence {
+  id: number;
+  timeLabel: string;
+  sender: string;
+  text: string;
+  hits: number;
+  matchedPhrases: string[];
+}
 
 export interface ParsedMessage {
   id: number;
@@ -98,7 +117,9 @@ export interface MonthlyTrendPoint {
   totalMessages: number;
   perSenderCounts: Record<string, number>;
   medianReplyMinutes: number | null;
+  avgReplyMinutes?: number | null;
   perSenderMedianReplyMinutes: Record<string, number | null>;
+  perSenderAvgReplyMinutes?: Record<string, number | null>;
 }
 
 export interface SilenceGap {

@@ -6,6 +6,7 @@ import { AskAiView } from '../../components/AskAiView';
 import { PsychReportView } from '../../components/PsychReportView';
 import { UploadScreen } from '../../components/UploadScreen';
 import { computeChatTelemetry } from '../analytics';
+import { prepareAnalyzePayload } from '../apiClient';
 import { DEMO_GROUP_CHAT, DEMO_ONE_ON_ONE_CHAT } from '../demoChats';
 import { buildStratifiedSampleBundle } from '../sampler';
 import { parseWhatsAppChat } from '../whatsappParser';
@@ -58,8 +59,8 @@ describe('UI Components integration', () => {
       />
     );
 
-    const btn1 = screen.getByRole('button', { name: /Load Demo 1-on-1 Chat \(Hinglish\)/i });
-    const btn2 = screen.getByRole('button', { name: /Load Demo Group Chat \(Hinglish\)/i });
+    const btn1 = screen.getByRole('button', { name: /1-on-1 Demo/i });
+    const btn2 = screen.getByRole('button', { name: /Group Demo/i });
 
     fireEvent.click(btn1);
     fireEvent.click(btn2);
@@ -75,6 +76,8 @@ describe('UI Components integration', () => {
     );
 
     expect(screen.getByText(/1-on-1 Mode/i)).toBeTruthy();
+    expect(screen.getByText(/Monthly Volume & Reply Latency/i)).toBeTruthy();
+    expect(screen.getByText(/Month-wise Average Reply Time/i)).toBeTruthy();
     expect(screen.getByText(/Top 5 Longest Silence Gaps/i)).toBeTruthy();
     expect(screen.getByText(/7×24 Day-of-Week × Hour Activity Heatmap/i)).toBeTruthy();
     unmount();
@@ -111,13 +114,17 @@ describe('UI Components integration', () => {
 
     expect(screen.getByText(/Aarav → Person A/)).toBeTruthy();
     expect(screen.getByText(/Meera → Person B/)).toBeTruthy();
+    const ctxSelect = screen.getByLabelText(/Context/i) as HTMLSelectElement;
+    expect(ctxSelect.options.length).toBeGreaterThanOrEqual(5);
+    expect(ctxSelect.options.length).toBeLessThanOrEqual(7);
     expect(screen.getByRole('button', { name: /Download Markdown/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Print \/ Save PDF/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Inspect Payload/i })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Inspect Payload/i }));
-    const pre = document.querySelector('pre');
-    expect(pre?.textContent).toContain('Person A');
-    expect(pre?.textContent).not.toContain('Aarav');
+    const prepared = prepareAnalyzePayload(oneChat, 'Situationship / Complicated', 'balanced', true);
+    const serialized = JSON.stringify(prepared.payload);
+    expect(serialized).toContain('Person A');
+    expect(serialized).not.toContain('Aarav');
   });
 
   it('renders mode-specific AskAiView starter chips for 1-on-1 and Group chats', () => {
@@ -134,6 +141,10 @@ describe('UI Components integration', () => {
       />
     );
     expect(screen.getByText(/Who takes more effort and who is toxic\?/i)).toBeTruthy();
+    const oneStarterButtons = screen
+      .getAllByRole('button')
+      .filter((btn) => btn.textContent?.trim().endsWith('?'));
+    expect(oneStarterButtons.length).toBeGreaterThanOrEqual(10);
     unmount();
 
     const groupChat = buildProcessedDemo(DEMO_GROUP_CHAT, 'Demo_Group.txt');
@@ -149,5 +160,9 @@ describe('UI Components integration', () => {
       />
     );
     expect(screen.getByText(/Who secretly dislikes whom in this group\?/i)).toBeTruthy();
+    const groupStarterButtons = screen
+      .getAllByRole('button')
+      .filter((btn) => btn.textContent?.trim().endsWith('?'));
+    expect(groupStarterButtons.length).toBeGreaterThanOrEqual(10);
   });
 });

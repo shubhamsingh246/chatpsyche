@@ -7,7 +7,7 @@ import type {
 } from '../types/chat';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const TARGET_MAX_BUNDLE_BYTES = 160 * 1024; // Safety margin below 180 KB server cap
+const TARGET_MAX_BUNDLE_BYTES = 30 * 1024; // Compact budget tailored for Groq Free Tier (8,000 TPM)
 
 function utf8ByteSize(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -60,15 +60,15 @@ function samplePeakActivityWeek(messages: ParsedMessage[], targetCount = 70): Pa
 
 /**
  * Scores non-overlapping tension windows by conflict/apology density, exclamation/caps intensity,
- * and bursts, picking the top 3 clusters totaling up to `totalBudget` (110) messages.
+ * and bursts, picking the top 3 clusters totaling up to `totalBudget` (30) messages.
  */
 function sampleConflictClusters(
   messages: ParsedMessage[],
-  totalBudget = 110
+  totalBudget = 30
 ): Array<{ msg: ParsedMessage; note: string }> {
   if (messages.length === 0) return [];
 
-  const clusterSize = Math.min(37, Math.max(12, Math.floor(totalBudget / 3)));
+  const clusterSize = Math.min(12, Math.max(6, Math.floor(totalBudget / 3)));
   if (messages.length <= totalBudget) {
     const tagged = messages.filter((m) => m.conflictHits > 0 || m.apologyHits > 0);
     if (tagged.length === 0) return [];
@@ -147,7 +147,7 @@ function sampleConflictClusters(
 }
 
 /**
- * Pulls up to 10 pre-silence and 10 post-silence messages around the top 3 longest silences (60 msgs max).
+ * Pulls up to 4 pre-silence and 4 post-silence messages around the top 3 longest silences (24 msgs max).
  */
 function sampleSilenceContexts(
   messages: ParsedMessage[],
@@ -168,7 +168,7 @@ function sampleSilenceContexts(
     const afterIdx = idToIndex.get(gap.afterMessageId);
 
     if (beforeIdx !== undefined) {
-      const start = Math.max(0, beforeIdx - 9);
+      const start = Math.max(0, beforeIdx - 3);
       for (let i = start; i <= beforeIdx; i++) {
         out.push({
           msg: messages[i],
@@ -181,7 +181,7 @@ function sampleSilenceContexts(
     }
 
     if (afterIdx !== undefined) {
-      const end = Math.min(messages.length - 1, afterIdx + 9);
+      const end = Math.min(messages.length - 1, afterIdx + 3);
       for (let i = afterIdx; i <= end; i++) {
         out.push({
           msg: messages[i],
@@ -197,17 +197,19 @@ function sampleSilenceContexts(
   return out;
 }
 
-function compactTelemetryForPayload(telemetry: ChatTelemetry, topWordCap = 12): ChatTelemetry {
-  // Trim very large group participant lists or excessive top-words only if needed to fit payload budget
-  const participants = telemetry.participants.slice(0, 25).map((p) => ({
+function compactTelemetryForPayload(telemetry: ChatTelemetry, topWordCap = 8): ChatTelemetry {
+  const participants = telemetry.participants.slice(0, 15).map((p) => ({
     ...p,
     topWords: p.topWords.slice(0, topWordCap),
-    topEmojis: p.topEmojis.slice(0, 8),
+    topEmojis: p.topEmojis.slice(0, 4),
   }));
 
   return {
     ...telemetry,
+    heatmap: [],
     participants,
+    monthlyTrends: telemetry.monthlyTrends.slice(-8),
+    longestSilences: telemetry.longestSilences.slice(0, 3),
   };
 }
 
@@ -240,29 +242,49 @@ export function buildStratifiedSampleBundle(
     });
   };
 
-  // 1. Baseline opening (70)
-  for (const m of messages.slice(0, 70)) {
+  // 1. Baseline opening (15)
+  for (const m of messages.slice(0, 15)) {
     addEntry(m, 'baseline_opening');
   }
 
-  // 2. Peak activity week (70)
-  for (const m of samplePeakActivityWeek(messages, 70)) {
+  // 2. Peak activity week (18) + high-warmth/affection moments (16)
+  for (const m of samplePeakActivityWeek(messages, 18)) {
     addEntry(m, 'peak_activity_week');
   }
 
-  // 3. Top 3 automated conflict/tension clusters (110)
-  for (const item of sampleConflictClusters(messages, 110)) {
+  const warmthMsgs = messages
+    .map((m, idx) => ({ m, idx }))
+    .filter(({ m }) => m.affectionHits > 0)
+    .sort((a, b) => b.m.affectionHits - a.m.affectionHits || a.idx - b.idx);
+  for (const { m, idx } of pickEvenly(warmthMsgs, 14)) {
+    addEntry(m, 'peak_activity_week', 'Warmth / affection moment');
+    if (idx + 1 < messages.length) {
+      addEntry(messages[idx + 1], 'peak_activity_week');
+    }
+  }
+
+  // 3. Top 3 automated conflict/tension clusters (36)
+  for (const item of sampleConflictClusters(messages, 36)) {
     addEntry(item.msg, 'conflict_cluster', item.note);
   }
 
-  // 4. Pre/post around top 3 longest silences (60)
+  // 4. Pre/post around top 3 longest silences (24)
   for (const item of sampleSilenceContexts(messages, telemetry)) {
     addEntry(item.msg, 'silence_context', item.note);
   }
 
-  // 5. Most recent messages (140)
-  for (const m of messages.slice(-140)) {
+  // 5. Most recent messages (40)
+  for (const m of messages.slice(-40)) {
     addEntry(m, 'recent_messages');
+  }
+
+  // For concise/medium chats (<= 155 messages), bridge remaining middle gaps so the full arc is visible
+  if (messages.length <= 155) {
+    for (const m of messages) {
+      if (!excerptMap.has(m.id)) {
+        addEntry(m, 'peak_activity_week');
+      }
+    }
   }
 
   const bucketCounts: Record<ExcerptBucket, number> = {
@@ -284,28 +306,28 @@ export function buildStratifiedSampleBundle(
         id: entry.msg.id,
         timeLabel: entry.msg.timeLabel,
         sender: entry.msg.sender,
-        text: truncateExcerptText(entry.msg.text, 450),
+        text: truncateExcerptText(entry.msg.text, 200),
         buckets,
         contextNote: entry.contextNote,
       };
     });
 
-  let payloadTelemetry = telemetry;
+  let payloadTelemetry = compactTelemetryForPayload(telemetry, 8);
   let bytes = utf8ByteSize({ telemetry: payloadTelemetry, excerpts });
 
   // Progressive shrinking if an extremely large chat or verbose messages exceed budget
   if (bytes > TARGET_MAX_BUNDLE_BYTES) {
     excerpts = excerpts.map((e) => ({
       ...e,
-      text: truncateExcerptText(e.text, 240),
+      text: truncateExcerptText(e.text, 140),
     }));
-    payloadTelemetry = compactTelemetryForPayload(telemetry, 10);
+    payloadTelemetry = compactTelemetryForPayload(telemetry, 6);
     bytes = utf8ByteSize({ telemetry: payloadTelemetry, excerpts });
   }
 
   if (bytes > TARGET_MAX_BUNDLE_BYTES) {
     // Drop non-conflict/non-silence middle excerpts gradually until safely under target cap
-    while (bytes > TARGET_MAX_BUNDLE_BYTES && excerpts.length > 60) {
+    while (bytes > TARGET_MAX_BUNDLE_BYTES && excerpts.length > 30) {
       const dropIdx = excerpts.findIndex(
         (e) =>
           !e.buckets.includes('conflict_cluster') &&

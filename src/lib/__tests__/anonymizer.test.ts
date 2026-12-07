@@ -36,6 +36,8 @@ describe('anonymizer', () => {
 
     const anonTelemetry = anonymizeTelemetry(telemetry, mapping);
     expect(anonTelemetry.participants.map((p) => p.name)).toEqual(['Person A', 'Person B']);
+    expect(JSON.stringify(anonTelemetry.monthlyTrends)).not.toContain('Aarav');
+    expect(JSON.stringify(anonTelemetry.monthlyTrends)).not.toContain('Meera');
 
     const anonExcerpts = anonymizeExcerpts(bundle.excerpts, mapping);
     expect(JSON.stringify(anonExcerpts)).not.toContain('Aarav');

@@ -18,7 +18,7 @@ import {
 } from './anonymizer';
 
 const ACCESS_CODE_STORAGE_KEY = 'chatpsyche_access_code';
-const MAX_QA_PAYLOAD_BYTES = 165 * 1024;
+const MAX_QA_PAYLOAD_BYTES = 56 * 1024;
 
 export class ApiRequestError extends Error {
   status: number;
@@ -220,7 +220,7 @@ export function prepareChatQAPayload(options: {
     ? anonymizeText(options.question, mapping)
     : options.question;
 
-  let history = options.history.slice(-8).map((turn) => ({
+  let history = options.history.slice(-4).map((turn) => ({
     role: turn.role,
     content: options.anonymize ? anonymizeText(turn.content, mapping) : turn.content,
   }));
@@ -238,7 +238,7 @@ export function prepareChatQAPayload(options: {
   let payload = buildPayload();
   let byteSize = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
 
-  // Enforce strict < 165 KB ceiling before hitting 180 KB server limit
+  // Enforce compact < 36 KB ceiling to stay comfortably under Groq Free Tier TPM limits
   if (byteSize > MAX_QA_PAYLOAD_BYTES && history.length > 2) {
     history = history.slice(-2);
     payload = buildPayload();
@@ -246,7 +246,15 @@ export function prepareChatQAPayload(options: {
   }
 
   while (byteSize > MAX_QA_PAYLOAD_BYTES && relevantMessages.length > 20) {
-    relevantMessages = relevantMessages.slice(0, relevantMessages.length - 10);
+    // Drop lowest-relevance messages first so both early/recent high-signal context stay intact
+    const sortedByScore = relevantMessages
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => b.item.score - a.item.score || a.idx - b.idx);
+    const keepCount = Math.max(20, relevantMessages.length - 15);
+    relevantMessages = sortedByScore
+      .slice(0, keepCount)
+      .sort((a, b) => a.idx - b.idx)
+      .map((entry) => entry.item);
     payload = buildPayload();
     byteSize = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
   }

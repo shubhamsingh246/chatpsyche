@@ -5,10 +5,7 @@ import {
   AlertTriangle,
   BrainCircuit,
   Download,
-  Eye,
-  EyeOff,
   Flame,
-  Info,
   Printer,
   ShieldCheck,
   Sparkles,
@@ -19,12 +16,12 @@ import {
   prepareAnalyzePayload,
   streamPsychologicalReport,
 } from '../lib/apiClient';
-import type {
-  AnalysisTone,
-  GroupContext,
-  OneOnOneContext,
-  ProcessedChatState,
-  RelationshipContext,
+import {
+  GROUP_CONTEXTS,
+  ONE_ON_ONE_CONTEXTS,
+  type AnalysisTone,
+  type ProcessedChatState,
+  type RelationshipContext,
 } from '../types/chat';
 
 interface PsychReportViewProps {
@@ -40,22 +37,6 @@ interface PsychReportViewProps {
   onRequirePasscode: () => void;
 }
 
-const ONE_ON_ONE_CONTEXTS: OneOnOneContext[] = [
-  'Romantic / Dating',
-  'Situationship / Complicated',
-  'Close Friendship',
-  'Family',
-  'Work / Other',
-];
-
-const GROUP_CONTEXTS: GroupContext[] = [
-  'Friend Circle',
-  'Family Group',
-  'College / Hostel Gang',
-  'Work / Team Group',
-  'Other Group',
-];
-
 export function PsychReportView({
   chat,
   anonymize,
@@ -70,7 +51,6 @@ export function PsychReportView({
 }: PsychReportViewProps) {
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showPayloadPreview, setShowPayloadPreview] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   const contextOptions =
@@ -104,12 +84,10 @@ export function PsychReportView({
       if ((err as Error).name === 'AbortError') return;
       if (err instanceof ApiRequestError && err.status === 401) {
         onRequirePasscode();
+        setError(err.message);
+        return;
       }
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to generate psychological report.'
-      );
+      setError('Please wait for 60 seconds before you request another report.');
     } finally {
       setIsStreaming(false);
     }
@@ -122,7 +100,7 @@ export function PsychReportView({
 
   const handleDownloadMarkdown = () => {
     if (!reportMarkdown) return;
-    const header = `# ChatPsyche Psychological Analysis Report\n\n- **Source:** ${chat.sourceName}\n- **Mode:** ${chat.telemetry.mode === 'group' ? 'Group Chat' : '1-on-1 Chat'}\n- **Context:** ${relationshipContext}\n- **Tone:** ${tone === 'brutal' ? 'Brutally Honest / No Sugarcoating' : 'Balanced Clinical'}\n- **Date Range:** ${chat.telemetry.overview.startDate} to ${chat.telemetry.overview.endDate} (${chat.messagesCount.toLocaleString()} messages)\n\n> **Disclaimer:** ChatPsyche provides AI-assisted behavioral and communication pattern analysis for reflection and educational purposes only. It is not a substitute for licensed clinical therapy, medical advice, or professional diagnosis.\n\n---\n\n`;
+    const header = `# ChatPsyche Report — ${chat.sourceName}\n\n- **Context:** ${relationshipContext}\n- **Tone:** ${tone === 'brutal' ? 'Brutally Honest' : 'Balanced Clinical'}\n- **Range:** ${chat.telemetry.overview.startDate} to ${chat.telemetry.overview.endDate} (${chat.messagesCount.toLocaleString()} messages)\n\n---\n\n`;
     const blob = new Blob([header + reportMarkdown], {
       type: 'text/markdown;charset=utf-8',
     });
@@ -142,61 +120,37 @@ export function PsychReportView({
   const payloadKb = (payloadPreview.byteSize / 1024).toFixed(1);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
-      {/* Non-clinical Disclaimer Banner */}
-      <div className="flex items-start gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-xs text-amber-100">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-        <p className="leading-relaxed">
-          <strong>Educational &amp; Reflective Insight Only:</strong> ChatPsyche evaluates
-          observable communication patterns in English, Hindi, and Hinglish using your local
-          statistics and sampled excerpts. It does not provide clinical mental health diagnoses
-          or replace a licensed therapist.
-        </p>
-      </div>
+    <div className="animate-view-enter mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">
+      {/* Configuration Sheet */}
+      <section className="no-print paper-sheet rounded-2xl p-5 sm:p-6">
+        <div className="flex flex-col justify-between gap-3 border-b border-[#DCD8CC] pb-4 sm:flex-row sm:items-center">
+          <h1 className="font-display flex items-center gap-2 text-xl font-semibold tracking-tight text-[#161614]">
+            <BrainCircuit className="h-5 w-5 text-[#175943]" />
+            Psychological Report
+          </h1>
 
-      {/* Pre-Analysis Configuration Panel */}
-      <section className="no-print rounded-2xl border border-slate-800/80 bg-slate-900/75 p-5 sm:p-6">
-        <div className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-4 sm:flex-row sm:items-center">
-          <div>
-            <h1 className="flex items-center gap-2 text-lg font-bold text-white">
-              <BrainCircuit className="h-5 w-5 text-emerald-400" />
-              Deep Psychological Report Engine
-            </h1>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Combines full behavioral telemetry + {chat.sampledBundle.excerpts.length}{' '}
-              stratified chat excerpts (opening, peak week, conflict clusters, silence gaps &amp; recent).
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 rounded-xl bg-slate-950/70 px-3 py-2 text-xs ring-1 ring-slate-800">
-            <ShieldCheck
-              className={`h-4 w-4 ${anonymize ? 'text-emerald-400' : 'text-slate-500'}`}
-            />
-            <span className="text-slate-300">Payload:</span>
-            <span
-              className={`font-semibold ${
-                payloadPreview.byteSize > 175 * 1024 ? 'text-rose-400' : 'text-emerald-300'
-              }`}
-            >
-              {payloadKb} KB / 180 KB
+          <div className="inline-flex items-center gap-2 rounded-lg border border-[#DCD8CC] bg-[#F7F5EF] px-2.5 py-1 font-mono text-xs tabular-nums text-[#525049]">
+            <span>{chat.sampledBundle.excerpts.length} excerpts</span>
+            <span className="text-[#C6C1B3]">·</span>
+            <span className={payloadPreview.byteSize > 40 * 1024 ? 'text-[#B45309]' : 'text-[#114433]'}>
+              {payloadKb} KB
             </span>
           </div>
         </div>
 
-        <div className="mt-5 grid gap-5 md:grid-cols-2">
-          {/* Relationship Context */}
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
           <div>
             <label
               htmlFor="relationship-context"
-              className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400"
+              className="mb-1.5 block text-xs font-medium text-[#525049]"
             >
-              Relationship Context ({chat.telemetry.mode === 'group' ? 'Group' : '1-on-1'})
+              Context ({chat.telemetry.mode === 'group' ? 'Group' : '1-on-1'})
             </label>
             <select
               id="relationship-context"
               value={relationshipContext}
               onChange={(e) => onChangeContext(e.target.value as RelationshipContext)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#C6C1B3] bg-[#F7F5EF] px-3.5 py-2.5 text-sm text-[#161614] focus:border-[#175943] focus:bg-white focus:outline-none"
             >
               {contextOptions.map((ctx) => (
                 <option key={ctx} value={ctx}>
@@ -206,70 +160,68 @@ export function PsychReportView({
             </select>
           </div>
 
-          {/* Tone Selector */}
           <div>
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Analysis Tone
+            <span className="mb-1.5 block text-xs font-medium text-[#525049]">
+              Tone
             </span>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#DCD8CC] bg-[#ECE9E0] p-1">
               <button
                 type="button"
                 onClick={() => onChangeTone('balanced')}
-                className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold ring-1 transition ${
+                className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
                   tone === 'balanced'
-                    ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/40'
-                    : 'bg-slate-950 text-slate-300 ring-slate-800 hover:bg-slate-800'
+                    ? 'border border-[#C6C1B3] bg-[#FCFBF8] text-[#175943] shadow-[0_1px_2px_rgba(22,22,20,0.06)]'
+                    : 'text-[#525049] hover:text-[#161614]'
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Balanced Clinical
+                Balanced
               </button>
               <button
                 type="button"
                 onClick={() => onChangeTone('brutal')}
-                className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold ring-1 transition ${
+                className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
                   tone === 'brutal'
-                    ? 'bg-rose-500/15 text-rose-300 ring-rose-500/40'
-                    : 'bg-slate-950 text-slate-300 ring-slate-800 hover:bg-slate-800'
+                    ? 'border border-[#FECACA] bg-[#FCFBF8] text-[#B91C1C] shadow-[0_1px_2px_rgba(22,22,20,0.06)]'
+                    : 'text-[#525049] hover:text-[#161614]'
                 }`}
               >
                 <Flame className="h-3.5 w-3.5" />
-                Brutally Honest
+                Brutal
               </button>
             </div>
           </div>
         </div>
 
-        {/* Privacy Anonymizer Toggle & Controls */}
-        <div className="mt-5 flex flex-col justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 sm:flex-row sm:items-center">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <label className="relative inline-flex cursor-pointer items-center gap-2.5">
-                <input
-                  type="checkbox"
-                  checked={anonymize}
-                  onChange={(e) => onToggleAnonymize(e.target.checked)}
-                  className="peer sr-only"
-                />
-                <div className="h-5 w-9 rounded-full bg-slate-700 transition peer-checked:bg-emerald-500 after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-4" />
-                <span className="text-sm font-semibold text-white">
-                  Privacy Anonymizer {anonymize ? '(ON — Recommended)' : '(OFF)'}
-                </span>
-              </label>
-            </div>
-            <p className="text-xs text-slate-400">
+        {/* Anonymizer & Actions */}
+        <div className="mt-5 flex flex-col justify-between gap-4 rounded-xl border border-[#DCD8CC] bg-[#F7F5EF] p-4 sm:flex-row sm:items-center">
+          <div className="space-y-1.5">
+            <label className="relative inline-flex cursor-pointer items-center gap-2.5">
+              <input
+                type="checkbox"
+                checked={anonymize}
+                onChange={(e) => onToggleAnonymize(e.target.checked)}
+                className="peer sr-only"
+              />
+              <div className="h-5 w-9 rounded-full bg-[#C6C1B3] transition peer-checked:bg-[#175943] after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-4" />
+              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#161614]">
+                <ShieldCheck className={`h-4 w-4 ${anonymize ? 'text-[#175943]' : 'text-[#737067]'}`} />
+                Anonymizer {anonymize ? 'ON' : 'OFF'}
+              </span>
+            </label>
+            <p className="text-xs text-[#525049]">
               {anonymize
-                ? 'Real names, phone numbers & emails are replaced locally with Person A, Person B… before API call, then restored only in your browser.'
-                : 'Real participant names from this chat will be sent to the AI endpoint.'}
+                ? 'Names, numbers & emails masked locally before API calls.'
+                : 'Real participant names sent to the AI endpoint.'}
             </p>
             {anonymize && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {Object.entries(payloadPreview.mapping.realToAlias)
                   .slice(0, 6)
                   .map(([real, alias]) => (
                     <span
                       key={real}
-                      className="rounded-md bg-slate-900 px-2 py-0.5 text-[11px] text-emerald-300 ring-1 ring-slate-800"
+                      className="rounded-md border border-[#CBE0D6] bg-[#E8F2ED] px-2 py-0.5 text-[11px] font-medium text-[#114433]"
                     >
                       {real} → {alias}
                     </span>
@@ -278,136 +230,111 @@ export function PsychReportView({
             )}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setShowPayloadPreview((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700"
-            >
-              {showPayloadPreview ? (
-                <>
-                  <EyeOff className="h-3.5 w-3.5" />
-                  Hide Payload
-                </>
-              ) : (
-                <>
-                  <Eye className="h-3.5 w-3.5" />
-                  Inspect Payload
-                </>
-              )}
-            </button>
-
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {isStreaming ? (
               <button
                 type="button"
                 onClick={handleStop}
-                className="inline-flex items-center gap-2 rounded-xl bg-rose-500 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-400"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#B91C1C] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#991B1B]"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
-                Stop Streaming
+                Stop
               </button>
             ) : (
               <button
                 type="button"
                 onClick={handleGenerate}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-950/50 transition hover:bg-emerald-400"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#175943] px-4 py-2 text-sm font-semibold text-white shadow-[0_1px_0_rgba(22,22,20,0.2)] transition hover:bg-[#114433]"
               >
                 <BrainCircuit className="h-4 w-4" />
-                {reportMarkdown ? 'Regenerate Report' : 'Generate Psychological Report'}
+                {reportMarkdown ? 'Regenerate' : 'Generate Report'}
               </button>
             )}
           </div>
         </div>
-
-        {/* Inspect Payload Drawer */}
-        {showPayloadPreview && (
-          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-4">
-            <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
-              <span>
-                Exact outbound JSON preview ({payloadKb} KB, {payloadPreview.payload.excerpts.length}{' '}
-                sampled excerpts)
-              </span>
-              <span className="text-emerald-400">
-                {anonymize ? 'Zero real PII included' : 'Anonymizer disabled'}
-              </span>
-            </div>
-            <pre className="max-h-64 overflow-auto rounded-lg bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-300">
-              {JSON.stringify(payloadPreview.payload, null, 2).slice(0, 12000)}
-              {JSON.stringify(payloadPreview.payload, null, 2).length > 12000
-                ? '\n... (truncated preview)'
-                : ''}
-            </pre>
-          </div>
-        )}
       </section>
 
       {error && (
-        <div className="no-print flex items-start gap-2.5 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+        <div className="no-print flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#991B1B]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             <p className="font-semibold">Unable to generate report</p>
-            <p className="mt-0.5 text-xs text-rose-200/90">{error}</p>
+            <p className="mt-0.5 text-xs">{error}</p>
           </div>
         </div>
       )}
 
-      {/* Report Output */}
+      {/* Layered Paper Dossier Output */}
       {(reportMarkdown || isStreaming) && (
-        <section className="print-container rounded-2xl border border-slate-800/80 bg-slate-900/75 p-6 sm:p-8">
-          <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-medium text-emerald-300">
-                {relationshipContext}
-              </span>
-              <span className="rounded-full bg-slate-800 px-2.5 py-0.5 font-medium text-slate-300">
-                {tone === 'brutal' ? 'Brutally Honest' : 'Balanced Clinical'}
-              </span>
-              {isStreaming && (
-                <span className="animate-pulse text-emerald-400">
-                  Streaming grounded insights...
+        <div className="relative">
+          <div
+            aria-hidden="true"
+            className="no-print absolute inset-0 translate-x-1.5 translate-y-1.5 rounded-2xl border border-[#DCD8CC] bg-[#F7F5EF]"
+          />
+          <section className="print-container paper-sheet relative rounded-2xl p-6 sm:p-10">
+            {/* Corner ticks */}
+            <span aria-hidden="true" className="no-print pointer-events-none absolute top-3 left-3 h-2.5 w-2.5 border-t border-l border-[#C6C1B3]" />
+            <span aria-hidden="true" className="no-print pointer-events-none absolute right-3 bottom-3 h-2.5 w-2.5 border-r border-b border-[#C6C1B3]" />
+
+            <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[#DCD8CC] pb-4">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="rounded-md border border-[#CBE0D6] bg-[#E8F2ED] px-2.5 py-1 font-medium text-[#114433]">
+                  {relationshipContext}
                 </span>
+                <span className="rounded-md border border-[#DCD8CC] bg-[#F7F5EF] px-2.5 py-1 font-medium text-[#525049]">
+                  {tone === 'brutal' ? 'Brutal' : 'Balanced'}
+                </span>
+                {isStreaming && (
+                  <span className="animate-pulse font-medium text-[#175943]">
+                    Generating...
+                  </span>
+                )}
+              </div>
+
+              {!isStreaming && reportMarkdown && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadMarkdown}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#C6C1B3] bg-[#FCFBF8] px-3 py-1.5 text-xs font-medium text-[#161614] hover:border-[#175943]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Markdown
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintPdf}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#175943] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#114433]"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    Print / Save PDF
+                  </button>
+                </div>
               )}
             </div>
 
-            {!isStreaming && reportMarkdown && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={handleDownloadMarkdown}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download Markdown (.md)
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrintPdf}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/35 hover:bg-emerald-500/25"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  Print / Save PDF
-                </button>
-              </div>
-            )}
-          </div>
+            <div className="hidden pb-4 print:block">
+              <h1 className="font-display text-2xl font-bold text-[#161614]">
+                ChatPsyche Report — {chat.sourceName}
+              </h1>
+              <p className="mt-1 font-mono text-xs text-[#525049]">
+                {relationshipContext} · {chat.telemetry.overview.startDate} to{' '}
+                {chat.telemetry.overview.endDate} · {chat.messagesCount.toLocaleString()} msgs
+              </p>
+            </div>
 
-          <div className="hidden pb-4 print:block">
-            <h1 className="text-2xl font-bold text-slate-900">
-              ChatPsyche Psychological Report — {chat.sourceName}
-            </h1>
-            <p className="mt-1 text-xs text-slate-600">
-              {relationshipContext} • {chat.telemetry.overview.startDate} to{' '}
-              {chat.telemetry.overview.endDate} • {chat.messagesCount.toLocaleString()} messages
-            </p>
-          </div>
-
-          <article className="psych-prose max-w-none">
-            <Markdown remarkPlugins={[remarkGfm]}>
-              {reportMarkdown || '*Analyzing behavioral telemetry and excerpts...*'}
-            </Markdown>
-          </article>
-        </section>
+            <article className="psych-prose mx-auto max-w-[70ch]">
+              <Markdown remarkPlugins={[remarkGfm]}>
+                {reportMarkdown || '*Analyzing telemetry and excerpts...*'}
+              </Markdown>
+            </article>
+          </section>
+        </div>
       )}
+
+      <p className="no-print text-center text-[11px] text-[#737067]">
+        Reflective pattern analysis only — not clinical advice.
+      </p>
     </div>
   );
 }

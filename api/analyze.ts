@@ -1,5 +1,6 @@
 import type { AnalyzeRequestPayload } from '../src/types/chat.js';
 import {
+  AI_RETRY_WAIT_MESSAGE,
   createGroqTextStream,
   getConfiguredModel,
   GroqApiError,
@@ -12,54 +13,77 @@ import {
   readValidatedJsonBody,
 } from './_lib/guardrails.js';
 import { buildAnalyzeSystemPrompt } from './_lib/prompts.js';
+import {
+  compactTelemetryForPrompt,
+  estimateTokens,
+  truncateCompactText,
+} from './_lib/promptBudget.js';
 
-function formatAnalyzeUserPrompt(payload: AnalyzeRequestPayload): string {
-  const compactTelemetry = {
-    mode: payload.telemetry.mode,
-    overview: payload.telemetry.overview,
-    participants: (payload.telemetry.participants ?? []).map((p) => ({
-      name: p.name,
-      messageCount: p.messageCount,
-      messageSharePct: p.messageSharePct,
-      wordCount: p.wordCount,
-      avgWordsPerMessage: p.avgWordsPerMessage,
-      initiationCount: p.initiationCount,
-      initiationSharePct: p.initiationSharePct,
-      burstCount: p.burstCount,
-      maxBurstLength: p.maxBurstLength,
-      questionRatioPct: p.questionRatioPct,
-      medianReplyMinutes: p.medianReplyMinutes,
-      apologyCount: p.apologyCount,
-      affectionCount: p.affectionCount,
-      conflictCount: p.conflictCount,
-      nightSharePct: p.nightSharePct,
-      emojisPerMessage: p.emojisPerMessage,
-      conversationKillerCount: p.conversationKillerCount,
-      topWords: (p.topWords ?? []).slice(0, 12),
-      topEmojis: (p.topEmojis ?? []).slice(0, 8),
-    })),
-    monthlyTrends: payload.telemetry.monthlyTrends,
-    longestSilences: payload.telemetry.longestSilences,
-    groupExtras: payload.telemetry.groupExtras,
-  };
+const ANALYZE_MAX_OUTPUT_TOKENS = 3200;
+const ANALYZE_MAX_INPUT_TOKENS = 4200;
 
-  const formattedExcerpts = payload.excerpts
-    .map((e) => {
-      const note = e.contextNote ? ` {${e.contextNote}}` : '';
-      const bucketTag = e.buckets.join(',');
-      return `[${e.timeLabel}] ${e.sender} [${bucketTag}${note}]: ${e.text}`;
-    })
-    .join('\n');
+const BUCKET_SHORT_CODE: Record<string, string> = {
+  baseline_opening: 'O',
+  peak_activity_week: 'P',
+  conflict_cluster: 'C',
+  silence_context: 'S',
+  recent_messages: 'R',
+};
 
-  return `ANALYZE THIS WHATSAPP CHAT USING THE STRICT EVIDENCE RULE.
+function excerptPriority(buckets: string[]): number {
+  if (buckets.includes('conflict_cluster')) return 0;
+  if (buckets.includes('silence_context')) return 1;
+  if (buckets.includes('recent_messages')) return 2;
+  if (buckets.includes('peak_activity_week')) return 3;
+  return 4;
+}
 
-### CALCULATED BEHAVIORAL TELEMETRY (JSON)
-\`\`\`json
-${JSON.stringify(compactTelemetry, null, 2)}
-\`\`\`
+function formatAnalyzeUserPrompt(
+  payload: AnalyzeRequestPayload,
+  systemInstruction: string
+): string {
+  const compactTelemetry = compactTelemetryForPrompt(payload.telemetry);
+  const telemetryJson = JSON.stringify(compactTelemetry);
 
-### STRATIFIED CHAT EXCERPTS (${payload.excerpts.length} deduplicated messages)
-${formattedExcerpts}`;
+  const headerPrefix = `ANALYZE THIS WHATSAPP CHAT USING THE STRICT EVIDENCE RULE.\n\n### TELEMETRY (JSON)\n\`\`\`json\n${telemetryJson}\n\`\`\`\n\n### STRATIFIED CHAT EXCERPTS`;
+
+  const remainingTokens = Math.max(
+    600,
+    ANALYZE_MAX_INPUT_TOKENS - estimateTokens(systemInstruction) - estimateTokens(headerPrefix) - 60
+  );
+
+  // Rank excerpts by diagnostic signal, select within token budget, then restore chronological order
+  const ranked = payload.excerpts.map((e, idx) => ({ e, idx }));
+  ranked.sort((a, b) => {
+    const prioDiff = excerptPriority(a.e.buckets) - excerptPriority(b.e.buckets);
+    return prioDiff !== 0 ? prioDiff : a.idx - b.idx;
+  });
+
+  const chosen: Array<{ idx: number; line: string }> = [];
+  let usedTokens = 0;
+  let lastSeenNote = '';
+
+  for (const item of ranked) {
+    const e = item.e;
+    const rawNote = e.contextNote ? truncateCompactText(e.contextNote, 36) : '';
+    const note = rawNote && rawNote !== lastSeenNote ? `|${rawNote}` : '';
+    if (rawNote) lastSeenNote = rawNote;
+    const bucketTag = e.buckets.map((b) => BUCKET_SHORT_CODE[b] ?? b).join('');
+    const cleanText = truncateCompactText(e.text, 190);
+    const line = `[${e.timeLabel}] ${e.sender} (${bucketTag}${note}): ${cleanText}`;
+    const lineTokens = estimateTokens(line) + 1;
+
+    if (usedTokens + lineTokens > remainingTokens && chosen.length >= 12) {
+      continue;
+    }
+    chosen.push({ idx: item.idx, line });
+    usedTokens += lineTokens;
+  }
+
+  chosen.sort((a, b) => a.idx - b.idx);
+  const formattedExcerpts = chosen.map((c) => c.line).join('\n');
+
+  return `${headerPrefix} (Tags: O=Opening, P=Peak/Warmth, C=Conflict, S=Silence-Break, R=Recent; ${chosen.length} messages)\n${formattedExcerpts}`;
 }
 
 export default {
@@ -120,14 +144,14 @@ export default {
     const relationshipContext = body.relationshipContext || (mode === 'group' ? 'Friend Circle' : 'Close Friendship');
 
     const systemInstruction = buildAnalyzeSystemPrompt(mode, relationshipContext, tone);
-    const userPrompt = formatAnalyzeUserPrompt(body);
+    const userPrompt = formatAnalyzeUserPrompt(body, systemInstruction);
 
     try {
       const stream = await createGroqTextStream({
         systemInstruction,
         userPrompt,
         temperature: tone === 'brutal' ? 0.65 : 0.5,
-        maxOutputTokens: 8192,
+        maxOutputTokens: ANALYZE_MAX_OUTPUT_TOKENS,
         abortSignal: request.signal,
       });
 
@@ -143,11 +167,7 @@ export default {
       if (err instanceof GroqApiError) {
         return jsonError(err.status, err.message, 'GROQ_ERROR');
       }
-      return jsonError(
-        502,
-        err instanceof Error ? err.message : 'Failed to generate psychological report.',
-        'GROQ_ERROR'
-      );
+      return jsonError(502, AI_RETRY_WAIT_MESSAGE, 'GROQ_ERROR');
     }
   },
 };

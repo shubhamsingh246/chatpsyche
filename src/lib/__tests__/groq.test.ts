@@ -4,10 +4,12 @@ import chatHandler from '../../../api/chat';
 import {
   createGroqTextStream,
   DEFAULT_GROQ_MODEL,
+  DEFAULT_MAX_COMPLETION_TOKENS,
   formatGroqErrorMessage,
   getConfiguredModel,
   GroqApiError,
 } from '../../../api/_lib/groq';
+import { estimateTokens } from '../../../api/_lib/promptBudget';
 
 function makeSseStream(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -145,11 +147,13 @@ describe('Groq backend integration', () => {
       model: string;
       stream: boolean;
       max_completion_tokens: number;
+      reasoning_effort?: string;
       messages: Array<{ role: string; content: string }>;
     };
     expect(parsedBody.model).toBe('openai/gpt-oss-120b');
     expect(parsedBody.stream).toBe(true);
-    expect(parsedBody.max_completion_tokens).toBe(8192);
+    expect(parsedBody.max_completion_tokens).toBe(DEFAULT_MAX_COMPLETION_TOKENS);
+    expect(parsedBody.reasoning_effort).toBe('low');
     expect(parsedBody.messages).toHaveLength(2);
   });
 
@@ -189,13 +193,24 @@ describe('Groq backend integration', () => {
       const firstBody = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
       const secondBody = JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body));
       expect(firstBody.model).toBe('custom/other-model');
+      expect(firstBody.reasoning_effort).toBeUndefined();
       expect(secondBody.model).toBe('openai/gpt-oss-120b');
+      expect(secondBody.reasoning_effort).toBe('low');
     }
   );
 
-  it('returns clean human-readable errors instead of raw nested JSON', async () => {
+  it('returns the 60-second wait message instead of raw Groq/AI errors on 429, 413, 503, or network errors', async () => {
     process.env.GROQ_API_KEY = 'gsk_test_key';
     process.env.GROQ_MODEL = 'openai/gpt-oss-120b';
+
+    const rateLimitPayload = JSON.stringify({
+      error: {
+        message:
+          'Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m4p3dn1meph9v5y0wvjewnfa` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5616, Requested 7051. Please try again in 35.0025s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing',
+        type: 'tokens',
+        code: 'rate_limit_exceeded',
+      },
+    });
 
     const nestedPayload = JSON.stringify({
       error: {
@@ -205,19 +220,161 @@ describe('Groq backend integration', () => {
       },
     });
 
-    const human = formatGroqErrorMessage(503, nestedPayload);
-    expect(human).toContain('Upstream capacity reached for openai/gpt-oss-120b');
-    expect(human).not.toContain('{');
+    for (const [status, body] of [
+      [429, rateLimitPayload],
+      [413, nestedPayload],
+      [503, nestedPayload],
+    ] as const) {
+      const msg = formatGroqErrorMessage(status, body);
+      expect(msg).toBe('Please wait for 60 seconds before you request another report.');
+      expect(msg).not.toContain('Groq');
+      expect(msg).not.toContain('openai/gpt-oss-120b');
+      expect(msg).not.toContain('org_');
+      expect(msg).not.toContain('console.groq.com');
+      expect(msg).not.toContain('{');
+    }
 
     globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(nestedPayload, { status: 503 })
+      new Response(rateLimitPayload, { status: 429 })
     ) as unknown as typeof fetch;
 
-    await expect(
-      createGroqTextStream({
-        systemInstruction: 'System',
-        userPrompt: 'Prompt',
+    const rateLimitError = await createGroqTextStream({
+      systemInstruction: 'System',
+      userPrompt: 'Prompt',
+    }).catch((err: unknown) => err);
+    expect(rateLimitError).toBeInstanceOf(GroqApiError);
+    expect((rateLimitError as GroqApiError).status).toBe(429);
+    expect((rateLimitError as GroqApiError).message).toBe(
+      'Please wait for 60 seconds before you request another report.'
+    );
+
+    globalThis.fetch = vi
+      .fn()
+      .mockRejectedValue(new Error('ECONNREFUSED')) as unknown as typeof fetch;
+
+    const networkError = await createGroqTextStream({
+      systemInstruction: 'System',
+      userPrompt: 'Prompt',
+    }).catch((err: unknown) => err);
+    expect(networkError).toBeInstanceOf(GroqApiError);
+    expect((networkError as GroqApiError).status).toBe(502);
+    expect((networkError as GroqApiError).message).toBe(
+      'Please wait for 60 seconds before you request another report.'
+    );
+  });
+
+  it('keeps /api/analyze and /api/chat prompts + completion reservation safely under 8,000 TPM', async () => {
+    process.env.GROQ_API_KEY = 'gsk_test_key';
+    delete process.env.GROQ_MODEL;
+
+    const capturedBodies: Array<{
+      max_completion_tokens: number;
+      messages: Array<{ role: string; content: string }>;
+    }> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init.body)));
+      return Promise.resolve(
+        new Response(
+          makeSseStream(['data: {"choices":[{"delta":{"content":"OK"}}]}\n', 'data: [DONE]\n']),
+          { status: 200 }
+        )
+      );
+    }) as unknown as typeof fetch;
+
+    const oversizedExcerpts = Array.from({ length: 300 }, (_, i) => ({
+      id: i + 1,
+      timeLabel: `2026-05-${String((i % 28) + 1).padStart(2, '0')} 21:00`,
+      sender: `Person ${String.fromCharCode(65 + (i % 4))}`,
+      text: 'This is a long Hinglish group message with enough words to blow past the free tier TPM limit if not trimmed carefully. '.repeat(2),
+      buckets: [i % 3 === 0 ? 'conflict_cluster' : 'recent_messages'],
+    }));
+
+    const bigTelemetry = {
+      mode: 'group',
+      overview: {
+        totalMessages: 50000,
+        totalWords: 450000,
+        activeDays: 400,
+        startDate: '2025-01-01',
+        endDate: '2026-06-01',
+        spanDays: 516,
+        participantCount: 4,
+        totalInitiations: 900,
+      },
+      participants: Array.from({ length: 4 }, (_, i) => ({
+        name: `Person ${String.fromCharCode(65 + i)}`,
+        messageCount: 12500,
+        messageSharePct: 25,
+        avgWordsPerMessage: 9,
+        initiationCount: 225,
+        initiationSharePct: 25,
+        burstCount: 80,
+        maxBurstLength: 6,
+        questionRatioPct: 18,
+        medianReplyMinutes: 12,
+        apologyCount: 10,
+        affectionCount: 15,
+        conflictCount: 20,
+        nightSharePct: 30,
+        emojisPerMessage: 0.4,
+        conversationKillerCount: 14,
+        topWords: Array.from({ length: 15 }, (__, w) => ({ word: `word${w}`, count: 50 - w })),
+        topEmojis: Array.from({ length: 10 }, (__, e) => ({ emoji: '😂', count: 30 - e })),
+      })),
+      monthlyTrends: Array.from({ length: 18 }, (_, m) => ({
+        month: `2025-${String((m % 12) + 1).padStart(2, '0')}`,
+        label: 'Month',
+        totalMessages: 2500,
+        perSenderCounts: { 'Person A': 700, 'Person B': 600, 'Person C': 600, 'Person D': 600 },
+        medianReplyMinutes: 10,
+        perSenderMedianReplyMinutes: { 'Person A': 8, 'Person B': 12 },
+      })),
+      longestSilences: [],
+    };
+
+    const analyzeRes = await analyzeHandler.fetch(
+      new Request('https://example.com/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          relationshipContext: 'Friend Circle',
+          tone: 'balanced',
+          telemetry: bigTelemetry,
+          excerpts: oversizedExcerpts,
+        }),
       })
-    ).rejects.toThrowError(GroqApiError);
+    );
+    expect(analyzeRes.status).toBe(200);
+    await analyzeRes.text();
+
+    const analyzeReq = capturedBodies[0];
+    const analyzeInputTokens =
+      estimateTokens(analyzeReq.messages[0].content) +
+      estimateTokens(analyzeReq.messages[1].content);
+    expect(analyzeInputTokens + analyzeReq.max_completion_tokens).toBeLessThanOrEqual(7500);
+
+    const chatRes = await chatHandler.fetch(
+      new Request('https://example.com/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          question: 'Who is dominating this group?',
+          mode: 'group',
+          relationshipContext: 'Friend Circle',
+          telemetrySummary: bigTelemetry,
+          relevantMessages: oversizedExcerpts.slice(0, 60).map((e) => ({ ...e, score: 1 })),
+          history: [],
+        }),
+      })
+    );
+    expect(chatRes.status).toBe(200);
+    await chatRes.text();
+
+    const chatReq = capturedBodies[1];
+    const chatInputTokens =
+      estimateTokens(chatReq.messages[0].content) +
+      estimateTokens(chatReq.messages[1].content);
+    expect(chatInputTokens + chatReq.max_completion_tokens).toBeLessThanOrEqual(7000);
   });
 });

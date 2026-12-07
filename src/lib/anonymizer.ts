@@ -163,10 +163,19 @@ export function anonymizeTelemetry(
       perSenderMedianReplyMinutes[remapSenderKey(k, mapping)] = v;
     }
 
+    const perSenderAvgReplyMinutes: Record<string, number | null> | undefined =
+      point.perSenderAvgReplyMinutes ? {} : undefined;
+    if (point.perSenderAvgReplyMinutes && perSenderAvgReplyMinutes) {
+      for (const [k, v] of Object.entries(point.perSenderAvgReplyMinutes)) {
+        perSenderAvgReplyMinutes[remapSenderKey(k, mapping)] = v;
+      }
+    }
+
     return {
       ...point,
       perSenderCounts,
       perSenderMedianReplyMinutes,
+      ...(perSenderAvgReplyMinutes ? { perSenderAvgReplyMinutes } : {}),
     };
   });
 

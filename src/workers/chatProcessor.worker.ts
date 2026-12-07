@@ -1,8 +1,8 @@
-import { computeChatTelemetry } from '../lib/analytics';
+import { collectSignalMessagesForSender, computeChatTelemetry } from '../lib/analytics';
 import { buildStratifiedSampleBundle } from '../lib/sampler';
 import { buildSearchIndex, retrieveRelevantContexts, type LocalSearchIndex } from '../lib/search';
 import { extractChatTextFromBuffer, parseWhatsAppChat } from '../lib/whatsappParser';
-import type { ParsedMessage, WorkerProgressStage } from '../types/chat';
+import type { ParsedMessage, SignalKind, WorkerProgressStage } from '../types/chat';
 
 export type WorkerInboundMessage =
   | {
@@ -19,6 +19,11 @@ export type WorkerInboundMessage =
       id: string;
       type: 'SEARCH';
       payload: { query: string; limit?: number };
+    }
+  | {
+      id: string;
+      type: 'GET_SIGNAL_MESSAGES';
+      payload: { sender: string; signal: SignalKind; limit?: number };
     };
 
 export type WorkerOutboundMessage =
@@ -43,6 +48,11 @@ export type WorkerOutboundMessage =
       id: string;
       type: 'SEARCH_RESULT';
       contexts: ReturnType<typeof retrieveRelevantContexts>;
+    }
+  | {
+      id: string;
+      type: 'SIGNAL_MESSAGES_RESULT';
+      messages: ReturnType<typeof collectSignalMessagesForSender>;
     }
   | {
       id: string;
@@ -128,6 +138,22 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
         id: msg.id,
         type: 'SEARCH_RESULT',
         contexts,
+      };
+      self.postMessage(response);
+    } else if (msg.type === 'GET_SIGNAL_MESSAGES') {
+      if (cachedMessages.length === 0) {
+        throw new Error('No chat is currently loaded in local memory.');
+      }
+      const messages = collectSignalMessagesForSender(
+        cachedMessages,
+        msg.payload.sender,
+        msg.payload.signal,
+        msg.payload.limit ?? 500
+      );
+      const response: WorkerOutboundMessage = {
+        id: msg.id,
+        type: 'SIGNAL_MESSAGES_RESULT',
+        messages,
       };
       self.postMessage(response);
     }

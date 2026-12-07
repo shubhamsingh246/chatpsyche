@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-07T07:00:30.521Z",
+        "reason": "user confirmed: selected Warm Alabaster Paper + Deep Forest Ink palette and asked for paper-like background"
+      }
+    ]
+  }
+}
