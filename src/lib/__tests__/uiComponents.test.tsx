@@ -8,6 +8,11 @@ import { UploadScreen } from '../../components/UploadScreen';
 import { computeChatTelemetry } from '../analytics';
 import { prepareAnalyzePayload } from '../apiClient';
 import { DEMO_GROUP_CHAT, DEMO_ONE_ON_ONE_CHAT } from '../demoChats';
+import {
+  DEMO_GROUP_SOURCE_NAME,
+  DEMO_ONE_ON_ONE_SOURCE_NAME,
+  getStaticDemoReport,
+} from '../demoReports';
 import { buildStratifiedSampleBundle } from '../sampler';
 import { parseWhatsAppChat } from '../whatsappParser';
 import type { ProcessedChatState } from '../../types/chat';
@@ -164,5 +169,73 @@ describe('UI Components integration', () => {
       .getAllByRole('button')
       .filter((btn) => btn.textContent?.trim().endsWith('?'));
     expect(groupStarterButtons.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('serves static cached demo reports without network calls and wraps mobile Ask AI quotes/tables safely', async () => {
+    expect(
+      getStaticDemoReport(DEMO_ONE_ON_ONE_SOURCE_NAME, 'balanced', 'Situationship / Complicated')
+    ).toContain('Bond Health Score: 52 / 100');
+    expect(
+      getStaticDemoReport(DEMO_ONE_ON_ONE_SOURCE_NAME, 'brutal', 'Situationship / Complicated')
+    ).toContain('Bond Health Score: 44 / 100');
+    expect(getStaticDemoReport(DEMO_GROUP_SOURCE_NAME, 'balanced', 'Friend Circle')).toContain(
+      'Group Health Score: 76 / 100'
+    );
+    expect(getStaticDemoReport(DEMO_GROUP_SOURCE_NAME, 'brutal', 'Friend Circle')).toContain(
+      'Group Health Score: 67 / 100'
+    );
+    expect(getStaticDemoReport('RealUserChat.txt', 'balanced', 'Romantic / Dating')).toBeNull();
+
+    const oneChat = buildProcessedDemo(DEMO_ONE_ON_ONE_CHAT, DEMO_ONE_ON_ONE_SOURCE_NAME);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const onReportChange = vi.fn();
+
+    render(
+      <PsychReportView
+        chat={oneChat}
+        anonymize={true}
+        onToggleAnonymize={vi.fn()}
+        relationshipContext="Situationship / Complicated"
+        onChangeContext={vi.fn()}
+        tone="balanced"
+        onChangeTone={vi.fn()}
+        reportMarkdown=""
+        onReportChange={onReportChange}
+        onRequirePasscode={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate Report/i }));
+    await vi.waitFor(() => {
+      const lastCall = onReportChange.mock.calls.at(-1)?.[0] as string | undefined;
+      expect(lastCall).toContain('Suggested Boundary Prompts');
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+
+    const { container } = render(
+      <AskAiView
+        chat={oneChat}
+        anonymize={true}
+        onToggleAnonymize={vi.fn()}
+        relationshipContext="Situationship / Complicated"
+        messages={[
+          {
+            id: 'u_1',
+            role: 'user',
+            content: 'Show breakdown',
+          },
+          {
+            id: 'a_1',
+            role: 'assistant',
+            content:
+              'Quote: `[2026-03-08 18:10] Meera: "Chup kar yaar"`\n\n| Metric | Aarav | Meera |\n| --- | --- | --- |\n| Initiations | 31 | 12 |',
+          },
+        ]}
+        onMessagesChange={vi.fn()}
+        onRequirePasscode={vi.fn()}
+      />
+    );
+    expect(container.querySelector('.overflow-x-auto table')).toBeTruthy();
   });
 });

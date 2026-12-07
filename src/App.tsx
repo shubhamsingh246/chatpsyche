@@ -12,6 +12,7 @@ import {
   setStoredAccessCode,
 } from './lib/apiClient';
 import { DEMO_GROUP_CHAT, DEMO_ONE_ON_ONE_CHAT } from './lib/demoChats';
+import { DEMO_GROUP_SOURCE_NAME, DEMO_ONE_ON_ONE_SOURCE_NAME } from './lib/demoReports';
 import { chatWorkerClient } from './lib/workerClient';
 import type {
   AnalysisTone,
@@ -97,7 +98,7 @@ export function App() {
     try {
       const result = await chatWorkerClient.processRawText(
         DEMO_ONE_ON_ONE_CHAT,
-        'Demo_1on1_Hinglish.txt',
+        DEMO_ONE_ON_ONE_SOURCE_NAME,
         (stage, pct) => {
           setProgressStage(stage);
           setProgressPct(pct);
@@ -122,7 +123,7 @@ export function App() {
     try {
       const result = await chatWorkerClient.processRawText(
         DEMO_GROUP_CHAT,
-        'Demo_Group_Hinglish.txt',
+        DEMO_GROUP_SOURCE_NAME,
         (stage, pct) => {
           setProgressStage(stage);
           setProgressPct(pct);
@@ -150,12 +151,12 @@ export function App() {
   };
 
   return (
-    <div className="paper-canvas relative min-h-screen text-[#161614]">
+    <div className="paper-canvas relative min-h-screen overflow-x-clip text-[#161614]">
       <div
         aria-hidden="true"
         className="paper-grain pointer-events-none fixed inset-0 z-0 opacity-[0.04]"
       />
-      <div className="relative z-10 flex min-h-screen flex-col">
+      <div className="relative z-10 flex min-h-screen min-w-0 flex-col">
         <Navbar
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -168,7 +169,7 @@ export function App() {
         onOpenPasscodeModal={() => setPasscodeModalOpen(true)}
       />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 pb-10 sm:border-x sm:border-[#DCD8CC]/80">
+      <main className="mx-auto w-full max-w-6xl min-w-0 flex-1 pb-10 sm:border-x sm:border-[#DCD8CC]/80">
         {activeTab === 'upload' && (
           <UploadScreen
             isProcessing={isProcessing}
@@ -240,11 +241,13 @@ export function App() {
           >
             +
           </span>
-          <p className="text-xs text-[#525049]">
+          <p className="text-xs leading-snug text-[#525049]">
             <span className="hidden sm:inline">
-              Built for private reflection. Enjoying ChatPsyche? Support the work with a cup of tea.
+              Built solo with care to keep your story private. If it helped you today, support my work.
             </span>
-            <span className="sm:hidden">Enjoying ChatPsyche?</span>
+            <span className="sm:hidden">
+              Kept your story private. Helped you today?
+            </span>
           </p>
           <a
             href="https://buymeatea.in/shubhamsingh246"

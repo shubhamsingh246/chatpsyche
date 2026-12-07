@@ -1,6 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
   ChevronDown,
@@ -10,6 +8,7 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react';
+import { SafeMarkdown } from './MarkdownContent';
 import { ApiRequestError, streamChatQA } from '../lib/apiClient';
 import { chatWorkerClient } from '../lib/workerClient';
 import type {
@@ -153,7 +152,7 @@ export function AskAiView({
   };
 
   return (
-    <div className="animate-view-enter mx-auto flex max-w-4xl flex-col gap-5 px-4 py-8 sm:px-6">
+    <div className="animate-view-enter mx-auto flex min-w-0 max-w-4xl flex-col gap-5 px-4 py-8 sm:px-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCD8CC] pb-4">
         <h1 className="font-display flex items-center gap-2 text-xl font-semibold tracking-tight text-[#161614]">
@@ -193,7 +192,7 @@ export function AskAiView({
       </div>
 
       {/* Ruled Paper Conversation Sheet */}
-      <div className="paper-sheet paper-ruled min-h-[340px] space-y-4 rounded-2xl p-5 sm:p-6">
+      <div className="paper-sheet paper-ruled min-h-[340px] min-w-0 space-y-4 overflow-hidden rounded-2xl p-4 sm:p-6">
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-14 text-center">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D8D4C9] bg-[#F7F5EF] text-[#175943]">
@@ -210,25 +209,25 @@ export function AskAiView({
           messages.map((msg) => (
             <div
               key={msg.id}
-              className={`flex flex-col ${
+              className={`flex min-w-0 flex-col ${
                 msg.role === 'user' ? 'items-end' : 'items-start'
               }`}
             >
               <div
-                className={`max-w-3xl rounded-2xl px-4 py-3 text-sm ${
+                className={`min-w-0 max-w-full overflow-hidden rounded-2xl px-4 py-3 text-sm ${
                   msg.role === 'user'
-                    ? 'border border-[#CBE0D6] bg-[#E8F2ED] text-[#114433]'
-                    : 'w-full border border-[#DCD8CC] bg-[#FCFBF8] text-[#161614]'
+                    ? 'border border-[#CBE0D6] bg-[#E8F2ED] text-[#114433] sm:max-w-3xl'
+                    : 'w-full border border-[#DCD8CC] bg-[#FCFBF8] text-[#161614] sm:max-w-3xl'
                 }`}
               >
                 {msg.role === 'user' ? (
-                  <p>{msg.content}</p>
+                  <p className="break-words [overflow-wrap:anywhere]">{msg.content}</p>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="min-w-0 space-y-3">
                     {msg.retrievedContexts && (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD8CC] pb-2 text-[11px] text-[#525049]">
                         <span className="inline-flex items-center gap-1.5 font-mono text-[#114433]">
-                          <Search className="h-3 w-3" />
+                          <Search className="h-3 w-3 shrink-0" />
                           {msg.retrievedContexts.length >= chat.messagesCount
                             ? `Full chat (${msg.retrievedContexts.length} messages) + telemetry`
                             : `${msg.retrievedContexts.length} matched messages + telemetry`}
@@ -252,7 +251,7 @@ export function AskAiView({
                     )}
 
                     {msg.retrievedContexts && expandedEvidenceIds[msg.id] && (
-                      <div className="max-h-48 overflow-y-auto rounded-lg border border-[#DCD8CC] bg-[#F7F5EF] p-3 text-[11px] text-[#2C2C27]">
+                      <div className="max-h-48 overflow-x-hidden overflow-y-auto rounded-lg border border-[#DCD8CC] bg-[#F7F5EF] p-3 text-[11px] text-[#2C2C27] break-words [overflow-wrap:anywhere]">
                         {msg.retrievedContexts.map((ctx) => (
                           <div
                             key={ctx.id}
@@ -266,10 +265,10 @@ export function AskAiView({
                       </div>
                     )}
 
-                    <article className="psych-prose max-w-none text-sm">
-                      <Markdown remarkPlugins={[remarkGfm]}>
-                        {msg.content || '*Searching evidence and analyzing...*'}
-                      </Markdown>
+                    <article className="psych-prose w-full min-w-0 max-w-none text-sm">
+                      <SafeMarkdown
+                        content={msg.content || '*Searching evidence and analyzing...*'}
+                      />
                     </article>
                   </div>
                 )}
@@ -282,24 +281,24 @@ export function AskAiView({
       {error && (
         <div className="flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2.5 text-xs text-[#991B1B]">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
+          <span className="min-w-0 break-words">{error}</span>
         </div>
       )}
 
       {/* Input Bar */}
-      <form onSubmit={handleSubmit} className="flex gap-2">
+      <form onSubmit={handleSubmit} className="flex min-w-0 gap-2">
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           disabled={isLoading}
           placeholder="Ask in English or Hinglish..."
-          className="flex-1 rounded-xl border border-[#C6C1B3] bg-[#FCFBF8] px-4 py-3 text-sm text-[#161614] placeholder-[#737067] focus:border-[#175943] focus:outline-none disabled:opacity-60"
+          className="min-w-0 flex-1 rounded-xl border border-[#C6C1B3] bg-[#FCFBF8] px-4 py-3 text-sm text-[#161614] placeholder-[#737067] focus:border-[#175943] focus:outline-none disabled:opacity-60"
         />
         <button
           type="submit"
           disabled={isLoading || !input.trim()}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#175943] px-5 py-3 text-sm font-semibold text-white shadow-[0_1px_0_rgba(22,22,20,0.2)] transition hover:bg-[#114433] disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#175943] px-5 py-3 text-sm font-semibold text-white shadow-[0_1px_0_rgba(22,22,20,0.2)] transition hover:bg-[#114433] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Send className="h-4 w-4" />
           <span className="hidden sm:inline">{isLoading ? 'Thinking...' : 'Ask'}</span>

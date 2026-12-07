@@ -23,6 +23,11 @@
     --accent-soft: #e8f2ed;
   }
 
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);
@@ -133,6 +138,10 @@
   color: #242420;
   font-size: 0.96rem;
   line-height: 1.72;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .psych-prose h1 {
@@ -174,6 +183,7 @@
   color: #2c2c27;
   line-height: 1.72;
   margin-bottom: 0.9rem;
+  overflow-wrap: anywhere;
 }
 
 .psych-prose ul,
@@ -209,6 +219,8 @@
   margin: 0.95rem 0;
   color: #1d3b2f;
   font-size: 0.93rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .psych-prose code {
@@ -218,6 +230,16 @@
   padding: 0.12rem 0.38rem;
   border-radius: 0.35rem;
   font-size: 0.85em;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.psych-prose a {
+  color: #175943;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .psych-prose table {

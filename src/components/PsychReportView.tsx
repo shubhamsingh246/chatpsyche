@@ -1,6 +1,4 @@
 import { useMemo, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {
   AlertTriangle,
   BrainCircuit,
@@ -16,6 +14,8 @@ import {
   prepareAnalyzePayload,
   streamPsychologicalReport,
 } from '../lib/apiClient';
+import { getStaticDemoReport, streamStaticReportText } from '../lib/demoReports';
+import { SafeMarkdown } from './MarkdownContent';
 import {
   GROUP_CONTEXTS,
   ONE_ON_ONE_CONTEXTS,
@@ -70,6 +70,21 @@ export function PsychReportView({
     onReportChange('');
 
     try {
+      const staticDemoReport = getStaticDemoReport(
+        chat.sourceName,
+        tone,
+        relationshipContext
+      );
+      if (staticDemoReport) {
+        await streamStaticReportText(staticDemoReport, {
+          signal: controller.signal,
+          onChunk: (displayText) => {
+            onReportChange(displayText);
+          },
+        });
+        return;
+      }
+
       await streamPsychologicalReport({
         chat,
         relationshipContext,
@@ -120,7 +135,7 @@ export function PsychReportView({
   const payloadKb = (payloadPreview.byteSize / 1024).toFixed(1);
 
   return (
-    <div className="animate-view-enter mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">
+    <div className="animate-view-enter mx-auto min-w-0 max-w-4xl space-y-6 px-4 py-8 sm:px-6">
       {/* Configuration Sheet */}
       <section className="no-print paper-sheet rounded-2xl p-5 sm:p-6">
         <div className="flex flex-col justify-between gap-3 border-b border-[#DCD8CC] pb-4 sm:flex-row sm:items-center">
@@ -271,7 +286,7 @@ export function PsychReportView({
             aria-hidden="true"
             className="no-print absolute inset-0 translate-x-1.5 translate-y-1.5 rounded-2xl border border-[#DCD8CC] bg-[#F7F5EF]"
           />
-          <section className="print-container paper-sheet relative rounded-2xl p-6 sm:p-10">
+          <section className="print-container paper-sheet relative min-w-0 overflow-hidden rounded-2xl p-5 sm:p-10">
             {/* Corner ticks */}
             <span aria-hidden="true" className="no-print pointer-events-none absolute top-3 left-3 h-2.5 w-2.5 border-t border-l border-[#C6C1B3]" />
             <span aria-hidden="true" className="no-print pointer-events-none absolute right-3 bottom-3 h-2.5 w-2.5 border-r border-b border-[#C6C1B3]" />
@@ -323,10 +338,10 @@ export function PsychReportView({
               </p>
             </div>
 
-            <article className="psych-prose mx-auto max-w-[70ch]">
-              <Markdown remarkPlugins={[remarkGfm]}>
-                {reportMarkdown || '*Analyzing telemetry and excerpts...*'}
-              </Markdown>
+            <article className="psych-prose mx-auto min-w-0 max-w-[70ch]">
+              <SafeMarkdown
+                content={reportMarkdown || '*Analyzing telemetry and excerpts...*'}
+              />
             </article>
           </section>
         </div>
